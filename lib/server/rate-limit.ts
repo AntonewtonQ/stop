@@ -67,7 +67,12 @@ export const RATE_LIMITS = {
   // players can share one address: keep these limits generous.
   createRoom: { name: "create-room", limit: 30, windowMs: MINUTE },
   joinRoom: { name: "join-room", limit: 90, windowMs: MINUTE },
+  findPublicRoom: { name: "find-public-room", limit: 30, windowMs: MINUTE },
   // Keyed by player id. Answers autosave while typing, hence the budget.
   roomAction: { name: "room-action", limit: 240, windowMs: MINUTE },
   voiceToken: { name: "voice-token", limit: 20, windowMs: MINUTE }, // per player
+  dailyRead: { name: "daily-read", limit: 120, windowMs: MINUTE },
+  dailyPlay: { name: "daily-play", limit: 20, windowMs: MINUTE }, // per device
+  reactionsRead: { name: "reactions-read", limit: 240, windowMs: MINUTE },
+  reactionsWrite: { name: "reactions-write", limit: 30, windowMs: MINUTE }, // per player
 } satisfies Record<string, RateLimitRule>;

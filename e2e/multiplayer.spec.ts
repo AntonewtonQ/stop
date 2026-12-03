@@ -673,3 +673,46 @@ async function readAnalyticsEventNames(page: Page) {
       .filter((name): name is string => typeof name === "string");
   });
 }
+
+test("dois desconhecidos encontram-se numa sala pública que arranca sozinha", async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const players = await Promise.all(
+    ["Ana", "Beto"].map(async (name) => {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.goto("/");
+      await page.getByLabel("Qual é o teu nome?").fill(name);
+      return { context, page };
+    }),
+  );
+  const [first, second] = players.map((player) => player.page);
+
+  await first.getByRole("button", { name: /Jogar com desconhecidos/ }).click();
+  await expect(first).toHaveURL(/\/sala\/[A-Z0-9]{5}$/);
+  await expect(first.getByText("Sala pública", { exact: true })).toBeVisible();
+  await expect(first.getByText(/À espera de mais jogadores/)).toBeVisible();
+  await expect(
+    first.getByRole("button", { name: "Preparar primeira rodada" }),
+  ).toHaveCount(0);
+  if (process.env.E2E_SHOTS) {
+    await first.screenshot({ path: `${process.env.E2E_SHOTS}/1-a-espera.png`, fullPage: true });
+  }
+
+  await second.getByRole("button", { name: /Jogar com desconhecidos/ }).click();
+  await expect(second).toHaveURL(first.url());
+  await expect(first.getByText("Beto", { exact: true })).toBeVisible();
+  await expect(second.getByText(/A partida começa em \d+s/)).toBeVisible();
+  await expect(first.getByText(/A partida começa em \d+s/)).toBeVisible();
+  if (process.env.E2E_SHOTS) {
+    await second.screenshot({ path: `${process.env.E2E_SHOTS}/2-contagem.png`, fullPage: true });
+    await first.screenshot({ path: `${process.env.E2E_SHOTS}/3-contagem-anfitriao.png` });
+  }
+
+  await expect(
+    first.getByRole("heading", { name: "O comando é teu." }),
+  ).toBeVisible({ timeout: 40_000 });
+
+  await Promise.all(players.map((player) => player.context.close()));
+});

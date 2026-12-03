@@ -33,6 +33,7 @@ import {
   normalizeCategoryName,
   MAX_ROUNDS_TO_PLAY,
   MIN_ROUNDS_TO_PLAY,
+  PUBLIC_ROOM_MIN_PLAYERS,
   ROUND_DURATION_OPTIONS,
 } from "@/lib/game/constants";
 import {
@@ -42,6 +43,7 @@ import {
 import type { PlayerSession, Room } from "@/lib/game/types";
 import { useLanguage } from "@/lib/i18n/language-provider";
 import { PlayerList } from "./player-list";
+import { PublicLobbyStatus } from "./public-lobby-status";
 import { ThemePicker } from "./theme-picker";
 import styles from "./game.module.css";
 
@@ -54,6 +56,13 @@ export function LobbyRoom({
 }) {
   const { category: categoryLabel, errorMessage, t } = useLanguage();
   const isHost = room.hostId === session.id;
+  const isPublic = room.visibility === "public";
+  // A public room needs a second player before anyone can start it.
+  const canStart =
+    isHost &&
+    (!isPublic ||
+      room.players.filter((player) => player.isOnline).length >=
+        PUBLIC_ROOM_MIN_PLAYERS);
   const [customCategory, setCustomCategory] = useState("");
   const customCategories = room.settings.categories.filter(
     (category) =>
@@ -189,7 +198,7 @@ export function LobbyRoom({
   }
 
   async function handleStart() {
-    if (!isHost) return;
+    if (!canStart) return;
     try {
       await startFirstRound(room.code);
       toast.success(t("lobby.ready"));
@@ -233,7 +242,7 @@ export function LobbyRoom({
           <Copy />
           {t("lobby.copyInvite")}
         </Button>
-        {isHost ? (
+        {canStart ? (
           <Button
             className={`${styles.startButton} ${styles.mobileStartButton}`}
             onClick={handleStart}
@@ -241,7 +250,7 @@ export function LobbyRoom({
             <Play />
             {t("lobby.prepareFirst")}
           </Button>
-        ) : (
+        ) : isPublic ? null : (
           <div className={`${styles.waitingHost} ${styles.mobileWaitingHost}`}>
             <span />
             {t("lobby.hostPreparing")}
@@ -258,6 +267,8 @@ export function LobbyRoom({
             </div>
             <BadgeCounter count={room.players.length} />
           </div>
+
+          {isPublic && <PublicLobbyStatus room={room} isHost={isHost} />}
 
           <PlayerList players={room.players} currentPlayerId={session.id} />
 
@@ -455,12 +466,12 @@ export function LobbyRoom({
             </div>
           </div>
 
-          {isHost ? (
+          {canStart ? (
             <Button className={styles.startButton} onClick={handleStart}>
               <Play />
               {t("lobby.prepareFirst")}
             </Button>
-          ) : (
+          ) : isPublic ? null : (
             <div className={styles.waitingHost}>
               <span />
               {t("lobby.hostPreparing")}

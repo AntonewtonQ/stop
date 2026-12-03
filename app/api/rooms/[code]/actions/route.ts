@@ -1,4 +1,5 @@
 import {
+  autoStartPublicRoom,
   castAnswerVote,
   chooseRoundLetter,
   finishGame,
@@ -95,6 +96,9 @@ function parseAction(body: ActionBody) {
     }
     case "start-game":
       return startFirstRound;
+    case "auto-start":
+      return (room: Room, actorId: string) =>
+        autoStartPublicRoom(room, actorId);
     case "choose-letter":
       return (room: Room, actorId: string) =>
         chooseRoundLetter(room, actorId, String(payload.letter ?? ""));

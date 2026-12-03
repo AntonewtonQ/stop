@@ -42,6 +42,8 @@ type RoomRow = {
   commander_order_json: string;
   current_round_number: number | null;
   updated_at: number;
+  visibility: string | null;
+  auto_start_at: number | null;
 };
 
 type PlayerRow = {
@@ -213,6 +215,8 @@ async function getRoomFrom(database: TursoQueryable, code: string) {
     code: roomRow.code,
     hostId: roomRow.host_id,
     status: roomRow.status,
+    visibility: roomRow.visibility === "public" ? "public" : "private",
+    autoStartAt: number(roomRow.auto_start_at),
     players: players.map((player) => ({
       id: player.id,
       name: player.name,
@@ -311,8 +315,9 @@ async function persistRoom(
     database,
     `INSERT INTO rooms (
       code, host_id, status, categories_json, round_duration, rounds_to_play,
-      rounds_customized, commander_order_json, current_round_number, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      rounds_customized, commander_order_json, current_round_number, updated_at,
+      visibility, auto_start_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(code) DO UPDATE SET
       host_id = excluded.host_id,
       status = excluded.status,
@@ -322,7 +327,9 @@ async function persistRoom(
       rounds_customized = excluded.rounds_customized,
       commander_order_json = excluded.commander_order_json,
       current_round_number = excluded.current_round_number,
-      updated_at = excluded.updated_at`,
+      updated_at = excluded.updated_at,
+      visibility = excluded.visibility,
+      auto_start_at = excluded.auto_start_at`,
     [
       persistedRoom.code,
       persistedRoom.hostId,
@@ -334,6 +341,8 @@ async function persistRoom(
       JSON.stringify(persistedRoom.commanderOrder),
       persistedRoom.round?.number ?? null,
       persistedRoom.updatedAt,
+      persistedRoom.visibility,
+      persistedRoom.autoStartAt,
     ],
   );
 
@@ -727,6 +736,31 @@ export function updateStoredPresenceLight(
 
     return { code, changed: true, updatedAt: now };
   });
+}
+
+/** Public lobbies with someone online and a free seat, fullest first. */
+export async function findOpenPublicRooms(
+  maxPlayers: number,
+  onlineCutoff: number,
+  limit = 5,
+) {
+  await ensureTursoSchema();
+  const rows = await query<{ code: string }>(
+    getTursoClient(),
+    `SELECT rooms.code AS code
+     FROM rooms
+     JOIN players ON players.room_code = rooms.code
+     WHERE rooms.visibility = 'public' AND rooms.status = 'lobby'
+     GROUP BY rooms.code
+     HAVING COUNT(*) < ?
+       AND SUM(CASE WHEN players.is_online = 1
+                     AND players.last_seen_at >= ? THEN 1 ELSE 0 END) > 0
+     ORDER BY COUNT(*) DESC, MAX(rooms.updated_at) DESC
+     LIMIT ?`,
+    [maxPlayers, onlineCutoff, limit],
+  );
+
+  return rows.map((row) => String(row.code));
 }
 
 export async function deleteExpiredRooms(

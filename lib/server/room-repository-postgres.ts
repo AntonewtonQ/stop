@@ -47,6 +47,8 @@ type RoomRow = {
   commander_order_json: string[] | string;
   current_round_number: number | null;
   updated_at: string | number;
+  visibility: string | null;
+  auto_start_at: string | number | null;
 };
 
 type PlayerRow = {
@@ -161,6 +163,8 @@ async function getRoomFrom(database: Queryable, code: string) {
     code: roomRow.code,
     hostId: roomRow.host_id,
     status: roomRow.status,
+    visibility: roomRow.visibility === "public" ? "public" : "private",
+    autoStartAt: number(roomRow.auto_start_at),
     players: playerResult.rows.map((player) => ({
       id: player.id,
       name: player.name,
@@ -257,8 +261,9 @@ async function persistRoom(
   await client.query(
     `INSERT INTO rooms (
       code, host_id, status, categories_json, round_duration, rounds_to_play,
-      rounds_customized, commander_order_json, current_round_number, updated_at
-    ) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::jsonb, $9, $10)
+      rounds_customized, commander_order_json, current_round_number, updated_at,
+      visibility, auto_start_at
+    ) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::jsonb, $9, $10, $11, $12)
     ON CONFLICT(code) DO UPDATE SET
       host_id = excluded.host_id,
       status = excluded.status,
@@ -268,7 +273,9 @@ async function persistRoom(
       rounds_customized = excluded.rounds_customized,
       commander_order_json = excluded.commander_order_json,
       current_round_number = excluded.current_round_number,
-      updated_at = excluded.updated_at`,
+      updated_at = excluded.updated_at,
+      visibility = excluded.visibility,
+      auto_start_at = excluded.auto_start_at`,
     [
       persistedRoom.code,
       persistedRoom.hostId,
@@ -280,6 +287,8 @@ async function persistRoom(
       JSON.stringify(persistedRoom.commanderOrder),
       persistedRoom.round?.number ?? null,
       persistedRoom.updatedAt,
+      persistedRoom.visibility,
+      persistedRoom.autoStartAt,
     ],
   );
 
@@ -553,6 +562,33 @@ export function updateStoredPresence(
         leadershipChanged,
     };
   });
+}
+
+/** Public lobbies with someone online and a free seat, fullest first. */
+export async function findOpenPublicRooms(
+  maxPlayers: number,
+  onlineCutoff: number,
+  limit = 5,
+) {
+  await ensurePostgresSchema();
+  const result = await withPostgresRetry(() =>
+    getPostgresPool().query<{ code: string }>(
+      `SELECT rooms.code AS code
+       FROM rooms
+       JOIN players ON players.room_code = rooms.code
+       WHERE rooms.visibility = 'public' AND rooms.status = 'lobby'
+       GROUP BY rooms.code
+       HAVING COUNT(*) < $1
+         AND COUNT(*) FILTER (
+           WHERE players.is_online AND players.last_seen_at >= $2
+         ) > 0
+       ORDER BY COUNT(*) DESC, MAX(rooms.updated_at) DESC
+       LIMIT $3`,
+      [maxPlayers, onlineCutoff, limit],
+    ),
+  );
+
+  return result.rows.map((row) => row.code);
 }
 
 export async function deleteExpiredRooms(

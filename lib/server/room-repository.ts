@@ -97,6 +97,15 @@ export async function createStoredRoom(room: Room, hostToken: string) {
   });
 }
 
+/** Codes of public lobbies that still have a free seat, fullest first. */
+export async function findOpenPublicRooms(maxPlayers: number, now = Date.now()) {
+  const adapter = await getAdapter();
+  return adapter.findOpenPublicRooms(
+    maxPlayers,
+    now - PRESENCE_DISCONNECT_GRACE,
+  );
+}
+
 export async function joinStoredRoom(
   code: string,
   session: PlayerSession,

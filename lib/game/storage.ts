@@ -186,6 +186,35 @@ export async function requestVoiceAccess(code: string): Promise<VoiceAccess> {
   return { url: data.url, token: data.token };
 }
 
+export type RoomReaction = {
+  id: string;
+  playerId: string;
+  emoji: string;
+  createdAt: number;
+};
+
+export async function sendRoomReaction(code: string, emoji: string) {
+  const normalizedCode = normalizeRoomCode(code);
+  const response = await fetch(`/api/rooms/${normalizedCode}/reactions`, {
+    method: "POST",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actor: getActor(normalizedCode), emoji }),
+  });
+  if (!response.ok) throw new GameApiError("Reacção não enviada.", response.status);
+  return ((await response.json()) as { reaction: RoomReaction }).reaction;
+}
+
+export async function readRoomReactions(code: string, since: number) {
+  const normalizedCode = normalizeRoomCode(code);
+  const response = await fetch(
+    `/api/rooms/${normalizedCode}/reactions?since=${since}`,
+    { cache: "no-store" },
+  );
+  if (!response.ok) throw new GameApiError("Reacções indisponíveis.", response.status);
+  return (await response.json()) as { reactions: RoomReaction[]; serverNow: number };
+}
+
 export async function readRoom(code: string) {
   const normalizedCode = normalizeRoomCode(code);
   const session = readPlayerSession(normalizedCode);
@@ -221,6 +250,22 @@ export function createRoom(code: string, host: PlayerSession) {
   );
 }
 
+/**
+ * Matchmaking with strangers. The server picks (or opens) the room, so the
+ * returned session carries the room code it assigned.
+ */
+export async function findPublicRoom(player: PlayerSession) {
+  const room = await trackRoomRequest("public_room_found", {}, () =>
+    requestRoom("/api/rooms/public", {
+      method: "POST",
+      body: JSON.stringify({ player }),
+    }),
+  );
+  const session: PlayerSession = { ...player, roomCode: room.code };
+  savePlayerSession(session);
+  return { room, session };
+}
+
 export function joinRoom(
   code: string,
   session: PlayerSession,
@@ -245,6 +290,10 @@ export function updateRoomSettings(
 
 export function startFirstRound(code: string) {
   return sendAction(code, "start-game", {}, { name: "round_started" });
+}
+
+export function autoStartPublicRoom(code: string) {
+  return sendAction(code, "auto-start", {}, { name: "public_room_auto_started" });
 }
 
 export function chooseRoundLetter(code: string, letter: string) {
