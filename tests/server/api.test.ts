@@ -785,6 +785,34 @@ describe("Route Handlers", () => {
     });
   });
 
+  it("aceita só mensagens rápidas da lista, nunca texto livre", async () => {
+    const code = "MSG01";
+    const host = makeSession("Ana", code);
+    await createRoute(jsonRequest("http://jogastop.test/api/rooms", { code, host }));
+    const before = Date.now() - 1;
+    const send = (emoji: string) =>
+      reactionsRoute(
+        jsonRequest(`http://jogastop.test/api/rooms/${code}/reactions`, {
+          actor: actor(host),
+          emoji,
+        }),
+        context(code),
+      );
+
+    expect((await send("msg:your-turn")).status).toBe(201);
+    expect((await send("msg:liga-me 923000000")).status).toBe(400);
+    expect((await send("olá, liga-me")).status).toBe(400);
+
+    const list = await reactionsListRoute(
+      new Request(`http://jogastop.test/api/rooms/${code}/reactions?since=${before}`),
+      context(code),
+    );
+    const data = (await list.json()) as { reactions: { emoji: string }[] };
+    expect(data.reactions.map((reaction) => reaction.emoji)).toEqual([
+      "msg:your-turn",
+    ]);
+  });
+
   it("partilha reacções com emojis só de jogadores da sala", async () => {
     const code = "REA01";
     const host = makeSession("Ana", code);

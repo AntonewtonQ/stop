@@ -15,6 +15,7 @@ import { JoinRoomGate } from "./join-room-gate";
 import { FinalResults } from "./final-results";
 import { LetterSelectionRoom } from "./letter-selection-room";
 import { LobbyRoom } from "./lobby-room";
+import { QuickChat } from "./quick-chat";
 import { ResultsRoom } from "./results-room";
 import { RoundRoom } from "./round-room";
 import { SoundToggle } from "./sound-toggle";
@@ -117,6 +118,15 @@ export function GameRoom({
       {voiceEnabled && room && isMember ? (
         // Rendered outside the phase views so the call survives round changes.
         <VoiceChat key={room.code} code={room.code} players={room.players} />
+      ) : null}
+      {room && session && isMember ? (
+        // Outside the phase views so messages survive phase changes.
+        <QuickChat
+          key={room.code}
+          roomCode={room.code}
+          players={room.players}
+          session={session}
+        />
       ) : null}
       {renderRoom()}
     </>

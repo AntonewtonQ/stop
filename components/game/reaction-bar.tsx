@@ -2,22 +2,21 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import {
-  readRoomReactions,
-  sendRoomReaction,
-  type RoomReaction,
-} from "@/lib/game/storage";
+import { sendRoomReaction, type RoomReaction } from "@/lib/game/storage";
 import type { Player, PlayerSession } from "@/lib/game/types";
 import { useLanguage } from "@/lib/i18n/language-provider";
+import { ROOM_REACTION_EVENT } from "./quick-chat";
 import styles from "./reaction-bar.module.css";
 
 const EMOJIS = ["🔥", "😂", "👏", "😮", "💀", "🤯"] as const;
-const POLL_MS = 2_000;
 const BUBBLE_MS = 3_200;
 
 type Bubble = RoomReaction & { left: number };
 
-/** Emoji reactions that float up for everyone in the room. */
+/**
+ * Emoji reactions that float up for everyone in the room. Other players'
+ * reactions arrive through QuickChat, the room's single reactions poller.
+ */
 export function ReactionBar({
   roomCode,
   players,
@@ -29,7 +28,6 @@ export function ReactionBar({
 }) {
   const { t } = useLanguage();
   const [bubbles, setBubbles] = useState<Bubble[]>([]);
-  const sinceRef = useRef(0);
   const seenRef = useRef(new Set<string>());
   const names = new Map(players.map((player) => [player.id, player.name]));
 
@@ -50,32 +48,11 @@ export function ReactionBar({
   });
 
   useEffect(() => {
-    let cancelled = false;
-    let timeout: number | undefined;
-
-    async function poll() {
-      try {
-        const data = await readRoomReactions(roomCode, sinceRef.current);
-        if (cancelled) return;
-        // Skip the backlog on first load; show only new reactions.
-        if (sinceRef.current > 0) {
-          for (const reaction of data.reactions) {
-            if (reaction.playerId !== session.id) showRef.current(reaction);
-          }
-        }
-        sinceRef.current = data.reactions.at(-1)?.createdAt ?? data.serverNow;
-      } catch {
-        // Reactions are decorative; ignore network hiccups.
-      }
-      if (!cancelled) timeout = window.setTimeout(poll, POLL_MS);
-    }
-
-    void poll();
-    return () => {
-      cancelled = true;
-      if (timeout !== undefined) window.clearTimeout(timeout);
-    };
-  }, [roomCode, session.id]);
+    const receive = (event: Event) =>
+      showRef.current((event as CustomEvent<RoomReaction>).detail);
+    window.addEventListener(ROOM_REACTION_EVENT, receive);
+    return () => window.removeEventListener(ROOM_REACTION_EVENT, receive);
+  }, []);
 
   async function react(emoji: string) {
     showRef.current({
