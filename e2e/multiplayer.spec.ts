@@ -10,6 +10,7 @@ test("dois jogadores entram e completam uma rodada sincronizada", async ({
 
   await host.goto("/");
   await host.getByLabel("Qual é o teu nome?").fill("Ana");
+  await host.getByText("Personalizar avatar, cor e tema").click();
   await host.getByRole("button", { name: "Foguete" }).click();
   await host.getByRole("button", { name: "Coral" }).click();
   await host.getByRole("button", { name: "Atlântico" }).click();
@@ -50,13 +51,13 @@ test("dois jogadores entram e completam uma rodada sincronizada", async ({
   await host.getByRole("button", { name: /^A/ }).click();
 
   await expect(
-    guest.getByRole("button", { name: "Preenche tudo para gritar STOP" }),
+    guest.getByRole("button", { name: /^Faltam \d+ para gritar STOP$/ }),
   ).toBeVisible();
   await expect(
     host.getByRole("heading", { name: "Preenche tudo antes do STOP." }),
   ).toBeVisible();
   await expect(
-    host.getByRole("button", { name: "Preenche tudo para gritar STOP" }),
+    host.getByRole("button", { name: /^Faltam \d+ para gritar STOP$/ }),
   ).toBeVisible();
 
   const answers = ["Ana", "Angola", "Arroz", "Actor", "Antílope"];
@@ -164,7 +165,7 @@ test("reflecte o STOP rapidamente mesmo quando o SSE falha", async ({
   await host.getByRole("button", { name: /^A/ }).click();
 
   await expect(
-    guest.getByRole("button", { name: "Preenche tudo para gritar STOP" }),
+    guest.getByRole("button", { name: /^Faltam \d+ para gritar STOP$/ }),
   ).toBeVisible({ timeout: 8_000 });
 
   const answers = ["Ana", "Angola", "Arroz", "Actor", "Antílope"];
@@ -209,6 +210,7 @@ test("recupera a partida após fechar e reabrir o navegador", async ({
 
   await page.goto("/");
   await page.getByLabel("Qual é o teu nome?").fill("Dina");
+  await page.getByText("Personalizar avatar, cor e tema").click();
   await page.getByRole("button", { name: "Chama" }).click();
   await page.getByRole("button", { name: "Criar uma sala" }).click();
   await expect(page).toHaveURL(/\/sala\/[A-Z0-9]{5}$/);
@@ -346,7 +348,7 @@ test("permite ao anfitrião criar categorias próprias", async ({ page }) => {
   await page.getByLabel("Criar categoria").fill("Marcas");
   await page.getByRole("button", { name: "Adicionar" }).click();
 
-  await expect(page.getByText("Marcas", { exact: true })).toBeVisible();
+  await expect(page.getByText("Marcas", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("6 seleccionadas")).toBeVisible();
 
   await page.getByRole("button", { name: "Preparar primeira rodada" }).click();
@@ -355,7 +357,7 @@ test("permite ao anfitrião criar categorias próprias", async ({ page }) => {
   ).toBeVisible();
   await page.getByRole("button", { name: /^A/ }).click();
 
-  await expect(page.getByText("Marcas", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Marcas" })).toBeVisible();
   await expect(page.getByPlaceholder("A...")).toHaveCount(6);
 });
 
@@ -374,7 +376,8 @@ test("mantém acções e controlos flutuantes separados em ecrãs compactos", as
 
   expect(sound).not.toBeNull();
   expect(language).not.toBeNull();
-  expect(sound!.y + sound!.height).toBeLessThan(language!.y);
+  // Right-hand stack, bottom to top: sound, language (then quick messages).
+  expect(language!.y + language!.height).toBeLessThan(sound!.y);
 
   await page.goto("/");
   const createRoom = await page
@@ -412,7 +415,7 @@ test("mantém o lobby directo e o STOP sempre visível no mobile", async ({
   await page.getByRole("button", { name: /^A/ }).click();
 
   const stopButton = page.getByRole("button", {
-    name: "Preenche tudo para gritar STOP",
+    name: /^Faltam \d+ para gritar STOP$/,
   });
   await expect(stopButton).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
@@ -512,7 +515,7 @@ test("expõe PWA instalável e regista o service worker", async ({
   expect(workerResponse.headers()["cache-control"]).toContain("no-cache");
   expect(workerResponse.headers()["service-worker-allowed"]).toBe("/");
   await expect(workerResponse.text()).resolves.toContain(
-    "cacheFirstNavigation",
+    "networkFirstNavigation",
   );
 
   const appResponse = await request.get("/");
@@ -524,12 +527,13 @@ test("expõe PWA instalável e regista o service worker", async ({
   expect(instagramLogo.ok()).toBe(true);
   expect(instagramLogo.headers()["content-type"]).toContain("image/png");
 
+  // On localhost sw.js unregisters itself and never caches (see public/sw.js),
+  // so only its registration is checked here; offline mode can only be tried
+  // on a deployed URL.
+  const workerStarted = page.context().waitForEvent("serviceworker");
   await page.goto("/");
-  const workerUrl = await page.evaluate(async () => {
-    const registration = await navigator.serviceWorker.ready;
-    return registration.active?.scriptURL;
-  });
-  expect(workerUrl).toContain("/sw.js");
+  const worker = page.context().serviceWorkers()[0] ?? (await workerStarted);
+  expect(new URL(worker.url()).pathname).toBe("/sw.js");
 
   await page.evaluate(() => {
     const installEvent = new Event("beforeinstallprompt", { cancelable: true });
@@ -550,14 +554,6 @@ test("expõe PWA instalável e regista o service worker", async ({
   expect(await page.evaluate(() => sessionStorage.getItem("test:pwa-prompted"))).toBe(
     "1",
   );
-
-  await expect
-    .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
-    .toBe(true);
-  await page.context().setOffline(true);
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: /Pensa rápido/ })).toBeVisible();
-  await page.context().setOffline(false);
 });
 
 test("expõe o código de verificação do Google AdSense", async ({ request }) => {
@@ -623,23 +619,23 @@ test("publica a política de privacidade e consentimento nos três idiomas", asy
   await expect(page).toHaveURL(/\/privacidade$/);
   await expect(
     page.getByRole("heading", {
-      name: "Joga tranquilo. Os teus dados ficam claros.",
+      name: "Política de Privacidade do jogastop",
     }),
   ).toBeVisible();
-  await expect(page.getByText("Google AdSense")).toBeVisible();
-  await expect(page.getByText("Vercel Web Analytics")).toBeVisible();
+  await expect(page.getByText("O site integra Google AdSense")).toBeVisible();
+  await expect(page.getByText("Vercel Web Analytics").first()).toBeVisible();
 
   await page.getByLabel("Idioma").selectOption("en");
   await expect(
     page.getByRole("heading", {
-      name: "Play with peace of mind. Your data stays clear.",
+      name: "jogastop Privacy Policy",
     }),
   ).toBeVisible();
 
   await page.getByLabel("Language").selectOption("fr");
   await expect(
     page.getByRole("heading", {
-      name: "Joue sereinement. Tes données restent claires.",
+      name: "Politique de confidentialité de jogastop",
     }),
   ).toBeVisible();
 });

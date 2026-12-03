@@ -8,6 +8,9 @@ export default defineConfig({
   use: {
     baseURL: "http://localhost:3100",
     trace: "on-first-retry",
+    // The STOP button pulses forever when ready; with motion reduced (as the
+    // CSS already supports) Playwright can see it standing still and click.
+    contextOptions: { reducedMotion: "reduce" },
   },
   webServer: {
     command:
