@@ -108,6 +108,8 @@ export type Room = {
   visibility: RoomVisibility;
   /** Public lobbies only: when the game starts on its own (epoch ms). */
   autoStartAt: number | null;
+  /** Letter selection only: when a random letter is drawn (epoch ms). */
+  letterDeadlineAt: number | null;
   players: Player[];
   commanderOrder: string[];
   settings: RoomSettings;

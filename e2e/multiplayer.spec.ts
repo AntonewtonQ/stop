@@ -788,3 +788,43 @@ test("o botão de mensagens não tapa o som nem o idioma", async ({ page }) => {
     }
   }
 });
+
+test("sai uma letra ao calhas quando o comandante não escolhe", async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const hostContext = await browser.newContext();
+  const guestContext = await browser.newContext();
+  const host = await hostContext.newPage();
+  const guest = await guestContext.newPage();
+
+  await host.goto("/");
+  await host.getByLabel("Qual é o teu nome?").fill("Ana");
+  await host.getByRole("button", { name: "Criar uma sala" }).click();
+  await expect(host).toHaveURL(/\/sala\/[A-Z0-9]{5}$/);
+  const code = host.url().split("/").at(-1)!;
+
+  await guest.goto(`/sala/${code}`);
+  await guest.getByLabel("O teu nome").fill("Beto");
+  await guest.getByRole("button", { name: "Entrar na sala" }).click();
+  await expect(host.getByText("Beto", { exact: true })).toBeVisible();
+  await host.getByRole("button", { name: "Preparar primeira rodada" }).click();
+
+  await expect(host.getByText(/Tens \d+s para escolher/)).toBeVisible();
+  await expect(guest.getByText(/Ana tem \d+s para escolher/)).toBeVisible();
+  if (process.env.E2E_SHOTS) {
+    await host.screenshot({ path: `${process.env.E2E_SHOTS}/7-prazo-comandante.png` });
+    await guest.setViewportSize({ width: 360, height: 640 });
+    await guest.screenshot({ path: `${process.env.E2E_SHOTS}/8-prazo-telemovel.png` });
+  }
+
+  // Nobody picks: the round must start on its own for both players.
+  for (const page of [host, guest]) {
+    await expect(
+      page.getByRole("heading", { name: "Preenche tudo antes do STOP." }),
+    ).toBeVisible({ timeout: 30_000 });
+  }
+
+  await hostContext.close();
+  await guestContext.close();
+});

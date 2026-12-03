@@ -1,4 +1,5 @@
 import {
+  autoPickLetter,
   autoStartPublicRoom,
   castAnswerVote,
   chooseRoundLetter,
@@ -99,6 +100,8 @@ function parseAction(body: ActionBody) {
     case "auto-start":
       return (room: Room, actorId: string) =>
         autoStartPublicRoom(room, actorId);
+    case "auto-letter":
+      return (room: Room, actorId: string) => autoPickLetter(room, actorId);
     case "choose-letter":
       return (room: Room, actorId: string) =>
         chooseRoundLetter(room, actorId, String(payload.letter ?? ""));

@@ -296,6 +296,10 @@ export function autoStartPublicRoom(code: string) {
   return sendAction(code, "auto-start", {}, { name: "public_room_auto_started" });
 }
 
+export function autoPickLetter(code: string) {
+  return sendAction(code, "auto-letter", {}, { name: "letter_auto_picked" });
+}
+
 export function chooseRoundLetter(code: string, letter: string) {
   return sendAction(
     code,

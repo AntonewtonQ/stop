@@ -44,6 +44,7 @@ type RoomRow = {
   updated_at: number;
   visibility: string | null;
   auto_start_at: number | null;
+  letter_deadline_at: number | null;
 };
 
 type PlayerRow = {
@@ -217,6 +218,7 @@ async function getRoomFrom(database: TursoQueryable, code: string) {
     status: roomRow.status,
     visibility: roomRow.visibility === "public" ? "public" : "private",
     autoStartAt: number(roomRow.auto_start_at),
+    letterDeadlineAt: number(roomRow.letter_deadline_at),
     players: players.map((player) => ({
       id: player.id,
       name: player.name,
@@ -316,8 +318,8 @@ async function persistRoom(
     `INSERT INTO rooms (
       code, host_id, status, categories_json, round_duration, rounds_to_play,
       rounds_customized, commander_order_json, current_round_number, updated_at,
-      visibility, auto_start_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      visibility, auto_start_at, letter_deadline_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(code) DO UPDATE SET
       host_id = excluded.host_id,
       status = excluded.status,
@@ -329,7 +331,8 @@ async function persistRoom(
       current_round_number = excluded.current_round_number,
       updated_at = excluded.updated_at,
       visibility = excluded.visibility,
-      auto_start_at = excluded.auto_start_at`,
+      auto_start_at = excluded.auto_start_at,
+      letter_deadline_at = excluded.letter_deadline_at`,
     [
       persistedRoom.code,
       persistedRoom.hostId,
@@ -343,6 +346,7 @@ async function persistRoom(
       persistedRoom.updatedAt,
       persistedRoom.visibility,
       persistedRoom.autoStartAt,
+      persistedRoom.letterDeadlineAt,
     ],
   );
 

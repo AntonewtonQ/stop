@@ -34,6 +34,7 @@ type RoomRow = {
   updated_at: number;
   visibility: string | null;
   auto_start_at: number | null;
+  letter_deadline_at: number | null;
 };
 
 type PlayerRow = {
@@ -145,6 +146,7 @@ export function getRoom(code: string): Room | null {
     status: roomRow.status,
     visibility: roomRow.visibility === "public" ? "public" : "private",
     autoStartAt: roomRow.auto_start_at ?? null,
+    letterDeadlineAt: roomRow.letter_deadline_at ?? null,
     players: players.map((player) => ({
       id: player.id,
       name: player.name,
@@ -215,8 +217,8 @@ function persistRoom(room: Room, sessionTokens: Record<string, string> = {}) {
       INSERT INTO rooms (
         code, host_id, status, categories_json, round_duration, rounds_to_play,
         rounds_customized, commander_order_json, current_round_number, updated_at,
-        visibility, auto_start_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        visibility, auto_start_at, letter_deadline_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(code) DO UPDATE SET
         host_id = excluded.host_id,
         status = excluded.status,
@@ -228,7 +230,8 @@ function persistRoom(room: Room, sessionTokens: Record<string, string> = {}) {
         current_round_number = excluded.current_round_number,
         updated_at = excluded.updated_at,
         visibility = excluded.visibility,
-        auto_start_at = excluded.auto_start_at
+        auto_start_at = excluded.auto_start_at,
+        letter_deadline_at = excluded.letter_deadline_at
     `)
     .run(
       persistedRoom.code,
@@ -243,6 +246,7 @@ function persistRoom(room: Room, sessionTokens: Record<string, string> = {}) {
       persistedRoom.updatedAt,
       persistedRoom.visibility,
       persistedRoom.autoStartAt,
+      persistedRoom.letterDeadlineAt,
     );
 
   database.prepare("DELETE FROM players WHERE room_code = ?").run(room.code);
