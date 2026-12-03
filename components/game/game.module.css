@@ -90,6 +90,78 @@
 
 .lobbyMain,
 .settingsPanel,
+.publicLobbyStatus {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding: 1rem 1.1rem;
+  border: 2px solid rgb(var(--accent-rgb) / 35%);
+  border-radius: 1.1rem;
+  background: rgb(var(--accent-rgb) / 8%);
+}
+
+.publicLobbyBadge {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--petroleum);
+  font-size: 0.72rem;
+  font-weight: 850;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.publicLobbyBadge svg {
+  width: 1rem;
+}
+
+.publicLobbyBadge strong {
+  margin-left: auto;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.publicLobbyMessage {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--petroleum);
+}
+
+.publicLobbyMessage > svg {
+  width: 1.4rem;
+  flex: none;
+  color: var(--amber-deep);
+}
+
+.publicLobbyMessage p {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.publicLobbyMessage strong {
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.publicLobbyMessage small {
+  color: var(--brand-muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.publicLobbyPulse {
+  width: 0.6rem;
+  height: 0.6rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--amber);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
 .centeredCard {
   border: 1px solid rgb(var(--primary-rgb) / 8%);
   background: rgb(255 255 255 / 88%);

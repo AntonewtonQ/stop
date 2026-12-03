@@ -98,10 +98,16 @@ export type RoundState = {
   result: RoundResult | null;
 };
 
+/** "public" rooms are open to strangers through matchmaking. */
+export type RoomVisibility = "private" | "public";
+
 export type Room = {
   code: string;
   hostId: string;
   status: RoomStatus;
+  visibility: RoomVisibility;
+  /** Public lobbies only: when the game starts on its own (epoch ms). */
+  autoStartAt: number | null;
   players: Player[];
   commanderOrder: string[];
   settings: RoomSettings;

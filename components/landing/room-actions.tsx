@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { ChevronDown, History, Plus, UserRound } from "lucide-react";
+import { ChevronDown, Globe2, History, Plus, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
@@ -22,6 +22,7 @@ import {
 import {
   createPlayerSession,
   createRoom,
+  findPublicRoom,
   joinRoom,
   makeRoomCode,
   normalizeRoomCode,
@@ -44,7 +45,7 @@ export function RoomActions() {
   const [message, setMessage] = useState("");
   const [recentSession, setRecentSession] = useState<PlayerSession | null>(null);
   const [pendingAction, setPendingAction] = useState<
-    "creating" | "joining" | null
+    "creating" | "joining" | "matching" | null
   >(null);
 
   useEffect(() => {
@@ -93,6 +94,37 @@ export function RoomActions() {
       router.push(`/sala/${code}`);
     } catch (error) {
       toast.error(t("entry.createFailed"), {
+        description: errorMessage(error),
+      });
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
+  async function handlePlayWithStrangers() {
+    if (pendingAction) return;
+    const name = validateName();
+    if (!name) return;
+
+    // The server picks the room; the session gets its code afterwards.
+    const player = createPlayerSession(name, "", avatarId, profileColor);
+    setPendingAction("matching");
+    trackGameEvent("public_room_intent", {
+      custom_avatar: avatarId !== DEFAULT_AVATAR_ID,
+      custom_color: profileColor !== DEFAULT_PROFILE_COLOR,
+    });
+
+    try {
+      const { room } = await findPublicRoom(player);
+      toast.success(
+        room.players.length > 1
+          ? t("entry.strangersFound")
+          : t("entry.strangersWaiting"),
+        { description: t("entry.code", { code: room.code }) },
+      );
+      router.push(`/sala/${room.code}`);
+    } catch (error) {
+      toast.error(t("entry.strangersFailed"), {
         description: errorMessage(error),
       });
     } finally {
@@ -183,7 +215,9 @@ export function RoomActions() {
             message={
               pendingAction === "creating"
                 ? t("entry.creatingRoom")
-                : t("entry.joiningRoom")
+                : pendingAction === "matching"
+                  ? t("entry.findingStrangers")
+                  : t("entry.joiningRoom")
             }
           />
         </div>
@@ -214,6 +248,19 @@ export function RoomActions() {
         >
           <Plus data-icon="inline-start" />
           {t("entry.createRoom")}
+        </Button>
+        <Button
+          className={styles.strangersButton}
+          type="button"
+          variant="outline"
+          onClick={handlePlayWithStrangers}
+          disabled={Boolean(pendingAction)}
+        >
+          <Globe2 data-icon="inline-start" />
+          <span>
+            {t("entry.playWithStrangers")}
+            <small>{t("entry.playWithStrangersHint")}</small>
+          </span>
         </Button>
       </div>
 

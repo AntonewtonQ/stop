@@ -131,6 +131,17 @@ export function getDatabase() {
       "ALTER TABLE rooms ADD COLUMN rounds_customized INTEGER NOT NULL DEFAULT 0",
     );
   }
+  if (!roomColumns.has("visibility")) {
+    database.exec(
+      "ALTER TABLE rooms ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'",
+    );
+  }
+  if (!roomColumns.has("auto_start_at")) {
+    database.exec("ALTER TABLE rooms ADD COLUMN auto_start_at INTEGER");
+  }
+  database.exec(
+    "CREATE INDEX IF NOT EXISTS rooms_public_idx ON rooms(visibility, status)",
+  );
   if (!playerColumns.has("is_online")) {
     database.exec(
       "ALTER TABLE players ADD COLUMN is_online INTEGER NOT NULL DEFAULT 0",

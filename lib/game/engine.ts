@@ -4,6 +4,10 @@ import {
   MIN_CATEGORIES,
   MIN_ROUNDS_TO_PLAY,
   PLAYABLE_LETTERS,
+  PUBLIC_AUTO_START_MS,
+  PUBLIC_LATE_JOIN_GRACE_MS,
+  PUBLIC_ROOM_MAX_PLAYERS,
+  PUBLIC_ROOM_MIN_PLAYERS,
   RANDOM_LETTER,
   ROUND_COUNTDOWN_MS,
   ROUND_DURATION_OPTIONS,
@@ -27,6 +31,7 @@ import type {
   PlayerSession,
   Room,
   RoomSettings,
+  RoomVisibility,
   RoundAnswers,
   RoundResult,
   RoundState,
@@ -141,6 +146,8 @@ export function normalizeRoom(room: Room): Room {
       lastSeenAt: player.lastSeenAt ?? player.joinedAt,
     })),
     status: room.status ?? "lobby",
+    visibility: room.visibility === "public" ? "public" : "private",
+    autoStartAt: room.autoStartAt ?? null,
     commanderOrder,
     settings: {
       categories: getSafeCategories(room.settings?.categories),
@@ -216,11 +223,14 @@ export function createRoom(
   code: string,
   host: PlayerSession,
   settings?: Partial<RoomSettings>,
+  visibility: RoomVisibility = "private",
 ): Room {
   return {
     code,
     hostId: host.id,
     status: "lobby",
+    visibility,
+    autoStartAt: null,
     players: [asRoomPlayer(host, true)],
     commanderOrder: [],
     settings: {
@@ -238,19 +248,78 @@ export function createRoom(
   };
 }
 
-export function joinRoom(room: Room, session: PlayerSession) {
+function maxPlayers(room: Room) {
+  return room.visibility === "public"
+    ? PUBLIC_ROOM_MAX_PLAYERS
+    : PLAYABLE_LETTERS.length;
+}
+
+function onlinePlayerCount(room: Room) {
+  return room.players.filter((player) => player.isOnline).length;
+}
+
+export function isPublicRoomFull(room: Room) {
+  return room.players.length >= maxPlayers(room);
+}
+
+/**
+ * Public lobbies count down once enough people are online. A newcomer pushes
+ * an almost-finished countdown back a little so they can see who they joined.
+ */
+function scheduleAutoStart(room: Room, now: number): Room {
+  if (room.visibility !== "public" || room.status !== "lobby") return room;
+
+  // An expired deadline is kept: players are about to ask for the start, and
+  // presence heartbeats must never push it back.
+  const enoughPlayers = onlinePlayerCount(room) >= PUBLIC_ROOM_MIN_PLAYERS;
+  const current = room.autoStartAt;
+  const autoStartAt = !enoughPlayers
+    ? null
+    : (current ?? now + PUBLIC_AUTO_START_MS);
+
+  return autoStartAt === current ? room : { ...room, autoStartAt };
+}
+
+function extendAutoStartForNewcomer(room: Room, now: number): Room {
+  if (room.autoStartAt === null) return room;
+  const minimum = now + PUBLIC_LATE_JOIN_GRACE_MS;
+  return room.autoStartAt >= minimum ? room : { ...room, autoStartAt: minimum };
+}
+
+function withAutoRoundCount(room: Room): Room {
+  if (room.settings.roundsCustomized) return room;
+  const roundsToPlay = Math.max(room.players.length, MIN_ROUNDS_TO_PLAY);
+  return roundsToPlay === room.settings.roundsToPlay
+    ? room
+    : { ...room, settings: { ...room.settings, roundsToPlay } };
+}
+
+/** Strangers who left a public lobby would otherwise hold seats forever. */
+function dropOfflinePublicLobbyPlayers(room: Room): Room {
+  if (room.visibility !== "public" || room.status !== "lobby") return room;
+  if (!room.players.some((player) => !player.isOnline)) return room;
+
+  const players = room.players.filter((player) => player.isOnline);
+  if (players.length === 0) return room;
+
+  return withAutoRoundCount({ ...room, players });
+}
+
+export function joinRoom(room: Room, session: PlayerSession, now = Date.now()) {
   const playerExists = room.players.some((player) => player.id === session.id);
   if (playerExists) return room;
   if (room.status !== "lobby") return room;
-  if (room.players.length >= PLAYABLE_LETTERS.length) return room;
+  if (room.players.length >= maxPlayers(room)) return room;
 
-  return {
+  const joinedRoom = {
     ...room,
     players: [...room.players, asRoomPlayer(session, false)],
     settings: room.settings.roundsCustomized
       ? room.settings
       : { ...room.settings, roundsToPlay: room.players.length + 1 },
   };
+
+  return extendAutoStartForNewcomer(scheduleAutoStart(joinedRoom, now), now);
 }
 
 export function updateRoomSettings(
@@ -293,7 +362,16 @@ export function updateRoomSettings(
 
 export function startFirstRound(room: Room, requesterId: string) {
   if (room.hostId !== requesterId || room.status !== "lobby") return room;
+  const original = room;
 
+  room = dropOfflinePublicLobbyPlayers(room);
+  // Strangers come to play together: a public game needs a second player.
+  if (
+    room.visibility === "public" &&
+    onlinePlayerCount(room) < PUBLIC_ROOM_MIN_PLAYERS
+  ) {
+    return original;
+  }
   const commanderOrder = [
     room.hostId,
     ...room.players
@@ -302,6 +380,7 @@ export function startFirstRound(room: Room, requesterId: string) {
   ];
   const preparedRoom = {
     ...room,
+    autoStartAt: null,
     commanderOrder,
   };
 
@@ -310,6 +389,31 @@ export function startFirstRound(room: Room, requesterId: string) {
     status: "letter-selection" as const,
     round: makeRound(preparedRoom, 1),
   };
+}
+
+/**
+ * Starts a public room once its countdown is over. Any player may ask (the
+ * first request wins); the server clock decides whether it is time.
+ */
+export function autoStartPublicRoom(
+  room: Room,
+  requesterId: string,
+  now = Date.now(),
+) {
+  if (
+    room.visibility !== "public" ||
+    room.status !== "lobby" ||
+    room.autoStartAt === null ||
+    now < room.autoStartAt ||
+    !room.players.some((player) => player.id === requesterId)
+  ) {
+    return room;
+  }
+
+  const readyRoom = transferHost(dropOfflinePublicLobbyPlayers(room));
+  if (onlinePlayerCount(readyRoom) < PUBLIC_ROOM_MIN_PLAYERS) return room;
+
+  return startFirstRound(readyRoom, readyRoom.hostId);
 }
 
 export function chooseRoundLetter(
@@ -485,12 +589,17 @@ export function finishGame(room: Room, requesterId: string) {
   return { ...room, status: "finished" as const };
 }
 
-export function startRematch(room: Room, requesterId: string) {
+export function startRematch(
+  room: Room,
+  requesterId: string,
+  now = Date.now(),
+) {
   if (room.hostId !== requesterId || room.status !== "finished") return room;
 
-  return {
+  const lobby: Room = {
     ...room,
     status: "lobby" as const,
+    autoStartAt: null,
     round: null,
     history: [],
     commanderOrder: [],
@@ -498,6 +607,8 @@ export function startRematch(room: Room, requesterId: string) {
       ? room.settings
       : { ...room.settings, roundsToPlay: room.players.length },
   };
+
+  return scheduleAutoStart(dropOfflinePublicLobbyPlayers(lobby), now);
 }
 
 export const restartGame = startRematch;
@@ -597,10 +708,11 @@ function recalculatePendingVotes(room: Room) {
   });
 }
 
-export function reconcileRoomPresence(room: Room) {
+export function reconcileRoomPresence(room: Room, now = Date.now()) {
   if (!room.players.some((player) => player.isOnline)) return room;
 
-  let nextRoom = transferHost(room);
+  let nextRoom = transferHost(dropOfflinePublicLobbyPlayers(room));
+  nextRoom = scheduleAutoStart(nextRoom, now);
 
   if (
     (nextRoom.status === "letter-selection" || nextRoom.status === "round") &&

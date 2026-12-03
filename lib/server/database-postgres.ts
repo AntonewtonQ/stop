@@ -207,6 +207,11 @@ export function ensurePostgresSchema() {
       ON answers(room_code, round_number);
     CREATE INDEX IF NOT EXISTS votes_round_idx
       ON votes(room_code, round_number);
+
+    ALTER TABLE rooms
+      ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private';
+    ALTER TABLE rooms ADD COLUMN IF NOT EXISTS auto_start_at BIGINT;
+    CREATE INDEX IF NOT EXISTS rooms_public_idx ON rooms(visibility, status);
   `)
     .then(() => undefined)
     .catch((error) => {

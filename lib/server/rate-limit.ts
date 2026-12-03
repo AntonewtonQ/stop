@@ -67,6 +67,7 @@ export const RATE_LIMITS = {
   // players can share one address: keep these limits generous.
   createRoom: { name: "create-room", limit: 30, windowMs: MINUTE },
   joinRoom: { name: "join-room", limit: 90, windowMs: MINUTE },
+  findPublicRoom: { name: "find-public-room", limit: 30, windowMs: MINUTE },
   // Keyed by player id. Answers autosave while typing, hence the budget.
   roomAction: { name: "room-action", limit: 240, windowMs: MINUTE },
   voiceToken: { name: "voice-token", limit: 20, windowMs: MINUTE }, // per player

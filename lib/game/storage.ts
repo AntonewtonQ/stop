@@ -250,6 +250,22 @@ export function createRoom(code: string, host: PlayerSession) {
   );
 }
 
+/**
+ * Matchmaking with strangers. The server picks (or opens) the room, so the
+ * returned session carries the room code it assigned.
+ */
+export async function findPublicRoom(player: PlayerSession) {
+  const room = await trackRoomRequest("public_room_found", {}, () =>
+    requestRoom("/api/rooms/public", {
+      method: "POST",
+      body: JSON.stringify({ player }),
+    }),
+  );
+  const session: PlayerSession = { ...player, roomCode: room.code };
+  savePlayerSession(session);
+  return { room, session };
+}
+
 export function joinRoom(
   code: string,
   session: PlayerSession,
@@ -274,6 +290,10 @@ export function updateRoomSettings(
 
 export function startFirstRound(code: string) {
   return sendAction(code, "start-game", {}, { name: "round_started" });
+}
+
+export function autoStartPublicRoom(code: string) {
+  return sendAction(code, "auto-start", {}, { name: "public_room_auto_started" });
 }
 
 export function chooseRoundLetter(code: string, letter: string) {

@@ -15,6 +15,7 @@ import { POST as dailyStartRoute } from "@/app/api/desafio/start/route";
 import { POST as dailyFinishRoute } from "@/app/api/desafio/finish/route";
 import { POST as presenceRoute } from "@/app/api/rooms/[code]/presence/route";
 import { POST as createRoute } from "@/app/api/rooms/route";
+import { POST as publicRoomRoute } from "@/app/api/rooms/public/route";
 import { GET as healthRoute } from "@/app/api/health/route";
 import { GET as rankingRoute } from "@/app/api/ranking/weekly/route";
 import {
@@ -234,6 +235,70 @@ describe("Route Handlers", () => {
       context(code),
     );
     expect(unauthorized.status).toBe(401);
+  });
+
+  it("junta desconhecidos numa sala pública e arranca depois da contagem", async () => {
+    const findRoom = (name: string) =>
+      publicRoomRoute(
+        jsonRequest("http://jogastop.test/api/rooms/public", {
+          player: makeSession(name, ""),
+        }),
+      );
+
+    const first = await findRoom("Ana");
+    const firstRoom = (await json(first)).room!;
+    const second = await findRoom("Beto");
+    const secondRoom = (await json(second)).room!;
+
+    expect(first.status).toBe(201);
+    expect(firstRoom.visibility).toBe("public");
+    expect(firstRoom.autoStartAt).toBeNull();
+    expect(second.status).toBe(200);
+    expect(secondRoom.code).toBe(firstRoom.code);
+    expect(secondRoom.players).toHaveLength(2);
+    expect(secondRoom.autoStartAt).toEqual(expect.any(Number));
+
+    const code = secondRoom.code;
+    const guest = makeSession("Beto", "");
+    const autoStart = () =>
+      actionRoute(
+        jsonRequest(`http://jogastop.test/api/rooms/${code}/actions`, {
+          actor: actor(guest),
+          type: "auto-start",
+        }),
+        context(code),
+      );
+
+    expect((await autoStart()).status).toBe(409);
+
+    getDatabase()
+      .prepare("UPDATE rooms SET auto_start_at = 1 WHERE code = ?")
+      .run(code);
+    const started = await autoStart();
+    expect(started.status).toBe(200);
+    expect((await json(started)).room?.status).toBe("letter-selection");
+
+    const third = await findRoom("Carla");
+    expect(third.status).toBe(201);
+    expect((await json(third)).room?.code).not.toBe(code);
+  });
+
+  it("não junta desconhecidos a salas privadas", async () => {
+    const code = "PRV02";
+    await createRoute(
+      jsonRequest("http://jogastop.test/api/rooms", {
+        code,
+        host: makeSession("Ana", code),
+      }),
+    );
+    const response = await publicRoomRoute(
+      jsonRequest("http://jogastop.test/api/rooms/public", {
+        player: makeSession("Beto", ""),
+      }),
+    );
+
+    expect(response.status).toBe(201);
+    expect((await json(response)).room?.code).not.toBe(code);
   });
 
   it("recusa um avatar que não pertence ao catálogo", async () => {

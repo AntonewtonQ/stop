@@ -88,6 +88,40 @@
   transform: translateY(0.45rem);
 }
 
+.strangersButton {
+  display: flex;
+  min-height: 3.4rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  border: 2px solid rgb(var(--primary-rgb) / 22%);
+  border-radius: 1rem;
+  background: rgb(255 255 255 / 82%);
+  color: var(--petroleum);
+  font-size: 0.95rem;
+  font-weight: 800;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.strangersButton > span {
+  display: grid;
+  justify-items: start;
+  line-height: 1.15;
+  text-align: left;
+}
+
+.strangersButton small {
+  color: var(--brand-muted);
+  font-size: 0.7rem;
+  font-weight: 650;
+}
+
+.strangersButton:hover {
+  border-color: rgb(var(--accent-rgb) / 55%);
+  background: rgb(var(--accent-rgb) / 10%);
+  color: var(--petroleum);
+}
+
 .resumeButton {
   width: fit-content;
   max-width: 100%;
