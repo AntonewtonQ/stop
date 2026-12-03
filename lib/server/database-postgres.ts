@@ -211,6 +211,7 @@ export function ensurePostgresSchema() {
     ALTER TABLE rooms
       ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private';
     ALTER TABLE rooms ADD COLUMN IF NOT EXISTS auto_start_at BIGINT;
+    ALTER TABLE rooms ADD COLUMN IF NOT EXISTS letter_deadline_at BIGINT;
     CREATE INDEX IF NOT EXISTS rooms_public_idx ON rooms(visibility, status);
   `)
     .then(() => undefined)

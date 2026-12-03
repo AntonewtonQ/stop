@@ -147,6 +147,11 @@ async function createTursoSchema() {
   if (!roomColumns.has("auto_start_at")) {
     await client.execute("ALTER TABLE rooms ADD COLUMN auto_start_at INTEGER");
   }
+  if (!roomColumns.has("letter_deadline_at")) {
+    await client.execute(
+      "ALTER TABLE rooms ADD COLUMN letter_deadline_at INTEGER",
+    );
+  }
   await client.execute(
     "CREATE INDEX IF NOT EXISTS rooms_public_idx ON rooms(visibility, status)",
   );

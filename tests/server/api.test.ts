@@ -283,6 +283,45 @@ describe("Route Handlers", () => {
     expect((await json(third)).room?.code).not.toBe(code);
   });
 
+  it("sorteia a letra pela API quando o comandante não escolhe", async () => {
+    const code = "LET01";
+    const host = makeSession("Ana", code);
+    const guest = makeSession("Beto", code);
+    await createRoute(jsonRequest("http://jogastop.test/api/rooms", { code, host }));
+    await joinRoute(
+      jsonRequest(`http://jogastop.test/api/rooms/${code}/join`, { session: guest }),
+      context(code),
+    );
+    await actionRoute(
+      jsonRequest(`http://jogastop.test/api/rooms/${code}/actions`, {
+        actor: actor(host),
+        type: "start-game",
+      }),
+      context(code),
+    );
+    const autoLetter = () =>
+      actionRoute(
+        jsonRequest(`http://jogastop.test/api/rooms/${code}/actions`, {
+          actor: actor(guest),
+          type: "auto-letter",
+        }),
+        context(code),
+      );
+
+    expect((await autoLetter()).status).toBe(409);
+
+    getDatabase()
+      .prepare("UPDATE rooms SET letter_deadline_at = 1 WHERE code = ?")
+      .run(code);
+    const picked = await autoLetter();
+    const pickedRoom = (await json(picked)).room;
+
+    expect(picked.status).toBe(200);
+    expect(pickedRoom?.status).toBe("round");
+    expect(pickedRoom?.round?.letter).toMatch(/^[A-Z]$/);
+    expect(pickedRoom?.letterDeadlineAt).toBeNull();
+  });
+
   it("não junta desconhecidos a salas privadas", async () => {
     const code = "PRV02";
     await createRoute(
@@ -783,6 +822,34 @@ describe("Route Handlers", () => {
       );
       expect(response.status).toBe(404);
     });
+  });
+
+  it("aceita só mensagens rápidas da lista, nunca texto livre", async () => {
+    const code = "MSG01";
+    const host = makeSession("Ana", code);
+    await createRoute(jsonRequest("http://jogastop.test/api/rooms", { code, host }));
+    const before = Date.now() - 1;
+    const send = (emoji: string) =>
+      reactionsRoute(
+        jsonRequest(`http://jogastop.test/api/rooms/${code}/reactions`, {
+          actor: actor(host),
+          emoji,
+        }),
+        context(code),
+      );
+
+    expect((await send("msg:your-turn")).status).toBe(201);
+    expect((await send("msg:liga-me 923000000")).status).toBe(400);
+    expect((await send("olá, liga-me")).status).toBe(400);
+
+    const list = await reactionsListRoute(
+      new Request(`http://jogastop.test/api/rooms/${code}/reactions?since=${before}`),
+      context(code),
+    );
+    const data = (await list.json()) as { reactions: { emoji: string }[] };
+    expect(data.reactions.map((reaction) => reaction.emoji)).toEqual([
+      "msg:your-turn",
+    ]);
   });
 
   it("partilha reacções com emojis só de jogadores da sala", async () => {

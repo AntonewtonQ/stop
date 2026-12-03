@@ -1,6 +1,7 @@
 "use client";
 
-import { Crown, Dices, Play, UsersRound } from "lucide-react";
+import { useEffect } from "react";
+import { Crown, Dices, Play, Timer, UsersRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { Logo } from "@/components/brand/logo";
@@ -8,7 +9,9 @@ import { PlayerAvatar } from "@/components/game/player-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PLAYABLE_LETTERS, RANDOM_LETTER } from "@/lib/game/constants";
-import { chooseRoundLetter } from "@/lib/game/storage";
+import { playGameSound } from "@/lib/game/sounds";
+import { autoPickLetter, chooseRoundLetter } from "@/lib/game/storage";
+import { useDeadline } from "@/lib/game/use-deadline";
 import type { PlayerSession, Room } from "@/lib/game/types";
 import { useLanguage } from "@/lib/i18n/language-provider";
 import styles from "./game.module.css";
@@ -28,6 +31,16 @@ export function LetterSelectionRoom({
   const isCommander = commander.id === session.id;
   const usedLetters = new Set(room.history.map((item) => item.letter));
   const onlinePlayers = room.players.filter((player) => player.isOnline).length;
+  const secondsLeft = useDeadline(room.letterDeadlineAt, () =>
+    autoPickLetter(room.code),
+  );
+
+  // Make sure the commander notices it is their turn, even mid-conversation.
+  useEffect(() => {
+    if (!isCommander) return;
+    playGameSound("nudge");
+    navigator.vibrate?.([120, 80, 120]);
+  }, [isCommander, round.number]);
 
   async function selectLetter(letter: string) {
     if (!isCommander || usedLetters.has(letter)) return;
@@ -96,6 +109,25 @@ export function LetterSelectionRoom({
             {t("letter.eachCommands")}
           </div>
         </div>
+
+        {secondsLeft !== null && (
+          <div
+            aria-live="polite"
+            className={`${styles.commanderNotice} ${styles.letterCountdown} ${
+              secondsLeft <= 5 ? styles.letterCountdownUrgent : ""
+            }`}
+          >
+            <Timer />
+            {secondsLeft === 0
+              ? t("letter.drawing")
+              : isCommander
+                ? t("letter.countdownYou", { count: secondsLeft })
+                : t("letter.countdownOther", {
+                    count: secondsLeft,
+                    name: commander.name,
+                  })}
+          </div>
+        )}
 
         {isCommander ? (
           <Button

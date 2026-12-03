@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import { Globe2, Timer } from "lucide-react";
 
 import {
@@ -9,11 +8,9 @@ import {
 } from "@/lib/game/constants";
 import { autoStartPublicRoom } from "@/lib/game/storage";
 import type { Room } from "@/lib/game/types";
+import { useDeadline } from "@/lib/game/use-deadline";
 import { useLanguage } from "@/lib/i18n/language-provider";
 import styles from "./game.module.css";
-
-/** Gap between start requests once the countdown is over (clock skew). */
-const START_RETRY_MS = 2_000;
 
 /**
  * Countdown for a stranger (public) lobby. When it reaches zero every client
@@ -27,29 +24,11 @@ export function PublicLobbyStatus({
   isHost: boolean;
 }) {
   const { t } = useLanguage();
-  const [now, setNow] = useState(() => Date.now());
-  const lastRequestRef = useRef(0);
   const onlinePlayers = room.players.filter((player) => player.isOnline).length;
-  const counting =
-    room.autoStartAt !== null && onlinePlayers >= PUBLIC_ROOM_MIN_PLAYERS;
-  const secondsLeft = counting
-    ? Math.max(0, Math.ceil((room.autoStartAt! - now) / 1000))
-    : null;
-
-  useEffect(() => {
-    if (!counting) return;
-    const interval = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(interval);
-  }, [counting]);
-
-  useEffect(() => {
-    if (secondsLeft !== 0) return;
-    if (Date.now() - lastRequestRef.current < START_RETRY_MS) return;
-
-    lastRequestRef.current = Date.now();
-    // Another player usually wins the race; the room update arrives anyway.
-    autoStartPublicRoom(room.code).catch(() => undefined);
-  }, [now, room.code, secondsLeft]);
+  const counting = onlinePlayers >= PUBLIC_ROOM_MIN_PLAYERS;
+  const secondsLeft = useDeadline(counting ? room.autoStartAt : null, () =>
+    autoStartPublicRoom(room.code),
+  );
 
   return (
     <aside className={styles.publicLobbyStatus} aria-live="polite">

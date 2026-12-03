@@ -139,6 +139,9 @@ export function getDatabase() {
   if (!roomColumns.has("auto_start_at")) {
     database.exec("ALTER TABLE rooms ADD COLUMN auto_start_at INTEGER");
   }
+  if (!roomColumns.has("letter_deadline_at")) {
+    database.exec("ALTER TABLE rooms ADD COLUMN letter_deadline_at INTEGER");
+  }
   database.exec(
     "CREATE INDEX IF NOT EXISTS rooms_public_idx ON rooms(visibility, status)",
   );

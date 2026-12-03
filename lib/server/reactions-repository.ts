@@ -1,8 +1,12 @@
 import "server-only";
 
+import { parseQuickMessageSignal } from "@/lib/game/quick-messages";
 import { getPortableExecutor } from "./portable-sql";
 
-/** Short-lived emoji reactions shown on the results screen. */
+/**
+ * Short-lived room signals: emoji reactions (results screen) and quick
+ * messages ("msg:<id>", any phase). Both share one table and one feed.
+ */
 
 export const REACTION_EMOJIS = ["🔥", "😂", "👏", "😮", "💀", "🤯"] as const;
 export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];
@@ -31,10 +35,15 @@ export function isReactionEmoji(value: unknown): value is ReactionEmoji {
   return REACTION_EMOJIS.includes(value as ReactionEmoji);
 }
 
+/** An emoji reaction or a quick message signal. */
+export function isRoomSignal(value: unknown): value is string {
+  return isReactionEmoji(value) || parseQuickMessageSignal(value) !== null;
+}
+
 export async function addRoomReaction(input: {
   roomCode: string;
   playerId: string;
-  emoji: ReactionEmoji;
+  emoji: string;
   createdAt: number;
 }) {
   const executor = await getExecutor();

@@ -1101,6 +1101,30 @@
   width: 1rem;
 }
 
+.letterCountdown {
+  margin-bottom: 0.85rem;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.letterCountdownUrgent {
+  background: var(--amber);
+  color: var(--petroleum);
+  animation: letterUrgent 1s ease-in-out infinite;
+}
+
+@keyframes letterUrgent {
+  50% {
+    box-shadow: 0 0 0 0.35rem rgb(var(--accent-rgb) / 35%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .letterCountdownUrgent {
+    animation: none;
+  }
+}
+
 .commanderClockNotice {
   background: var(--warm-white);
   color: var(--brand-muted);

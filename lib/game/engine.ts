@@ -1,5 +1,6 @@
 import {
   DEFAULT_CATEGORIES,
+  LETTER_PICK_MS,
   MAX_ROUNDS_TO_PLAY,
   MIN_CATEGORIES,
   MIN_ROUNDS_TO_PLAY,
@@ -148,6 +149,7 @@ export function normalizeRoom(room: Room): Room {
     status: room.status ?? "lobby",
     visibility: room.visibility === "public" ? "public" : "private",
     autoStartAt: room.autoStartAt ?? null,
+    letterDeadlineAt: room.letterDeadlineAt ?? null,
     commanderOrder,
     settings: {
       categories: getSafeCategories(room.settings?.categories),
@@ -231,6 +233,7 @@ export function createRoom(
     status: "lobby",
     visibility,
     autoStartAt: null,
+    letterDeadlineAt: null,
     players: [asRoomPlayer(host, true)],
     commanderOrder: [],
     settings: {
@@ -360,7 +363,11 @@ export function updateRoomSettings(
   };
 }
 
-export function startFirstRound(room: Room, requesterId: string) {
+export function startFirstRound(
+  room: Room,
+  requesterId: string,
+  now = Date.now(),
+) {
   if (room.hostId !== requesterId || room.status !== "lobby") return room;
   const original = room;
 
@@ -387,6 +394,7 @@ export function startFirstRound(room: Room, requesterId: string) {
   return {
     ...preparedRoom,
     status: "letter-selection" as const,
+    letterDeadlineAt: now + LETTER_PICK_MS,
     round: makeRound(preparedRoom, 1),
   };
 }
@@ -413,7 +421,7 @@ export function autoStartPublicRoom(
   const readyRoom = transferHost(dropOfflinePublicLobbyPlayers(room));
   if (onlinePlayerCount(readyRoom) < PUBLIC_ROOM_MIN_PLAYERS) return room;
 
-  return startFirstRound(readyRoom, readyRoom.hostId);
+  return startFirstRound(readyRoom, readyRoom.hostId, now);
 }
 
 export function chooseRoundLetter(
@@ -442,6 +450,7 @@ export function chooseRoundLetter(
   return {
     ...room,
     status: "round" as const,
+    letterDeadlineAt: null,
     round: {
       ...room.round,
       letter: normalizedLetter,
@@ -555,7 +564,34 @@ export function castAnswerVote(
   });
 }
 
-export function prepareNextRound(room: Room, requesterId: string) {
+/**
+ * Draws a random letter once the commander's time is up, so an idle or
+ * confused commander never stalls the room. Any player may ask (the first
+ * request wins); the server clock decides whether it is time.
+ */
+export function autoPickLetter(
+  room: Room,
+  requesterId: string,
+  now = Date.now(),
+) {
+  if (
+    room.status !== "letter-selection" ||
+    !room.round ||
+    room.letterDeadlineAt === null ||
+    now < room.letterDeadlineAt ||
+    !room.players.some((player) => player.id === requesterId)
+  ) {
+    return room;
+  }
+
+  return chooseRoundLetter(room, room.round.commanderId, RANDOM_LETTER);
+}
+
+export function prepareNextRound(
+  room: Room,
+  requesterId: string,
+  now = Date.now(),
+) {
   const nextRoundNumber = (room.round?.number ?? 0) + 1;
   const nextCommanderId = getCommanderForRound(room, nextRoundNumber);
 
@@ -572,6 +608,7 @@ export function prepareNextRound(room: Room, requesterId: string) {
   return {
     ...room,
     status: "letter-selection" as const,
+    letterDeadlineAt: now + LETTER_PICK_MS,
     round: makeRound(room, room.round.number + 1),
   };
 }
@@ -600,6 +637,7 @@ export function startRematch(
     ...room,
     status: "lobby" as const,
     autoStartAt: null,
+    letterDeadlineAt: null,
     round: null,
     history: [],
     commanderOrder: [],

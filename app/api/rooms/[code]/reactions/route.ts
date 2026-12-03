@@ -9,7 +9,7 @@ import {
 import { RATE_LIMITS } from "@/lib/server/rate-limit";
 import {
   addRoomReaction,
-  isReactionEmoji,
+  isRoomSignal,
   listRoomReactions,
 } from "@/lib/server/reactions-repository";
 import {
@@ -56,7 +56,7 @@ export async function POST(
     const actor = parseActor(body.actor);
     enforceRateLimit(request, RATE_LIMITS.reactionsWrite, actor.id);
 
-    if (!isReactionEmoji(body.emoji)) {
+    if (!isRoomSignal(body.emoji)) {
       throw new RoomRepositoryError("Esta reacção não é válida.", 400);
     }
 

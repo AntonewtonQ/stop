@@ -36,6 +36,9 @@ export const RANDOM_LETTER = "random";
 /** Seconds before the next round/final ranking opens on its own. */
 export const AUTO_ADVANCE_SECONDS = 15;
 
+/** Time the commander has to pick a letter before one is drawn for them. */
+export const LETTER_PICK_MS = 15_000;
+
 /** Most players a stranger (public) room accepts. */
 export const PUBLIC_ROOM_MAX_PLAYERS = 6;
 /** Fewest online players before a public room's countdown starts. */
