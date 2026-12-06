@@ -35,7 +35,7 @@ type RoomWatcher = {
   stopped: boolean;
 };
 
-const DEFAULT_WATCH_INTERVAL_MS = 1_500;
+const DEFAULT_WATCH_INTERVAL_MS = 2_500;
 
 const globalRealtime = globalThis as typeof globalThis & {
   stopRoomListeners?: Map<string, Set<Listener>>;
