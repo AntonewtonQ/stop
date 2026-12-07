@@ -23,7 +23,9 @@ import styles from "./quick-chat.module.css";
 /** Emoji reactions from the shared feed, for the results screen to show. */
 export const ROOM_REACTION_EVENT = "stop-room-reaction";
 
-const POLL_MS = 2_000;
+const POLL_MS = 5_000;
+const HIDDEN_POLL_MS = 30_000;
+const ERROR_POLL_MS = 20_000;
 const MESSAGE_MS = 4_500;
 const MAX_VISIBLE = 3;
 /** Short pause between sends so one player cannot flood the screen. */
@@ -106,6 +108,11 @@ export function QuickChat({
     }
 
     async function poll() {
+      let delay = POLL_MS;
+      if (document.visibilityState === "hidden") {
+        if (!cancelled) timeout = window.setTimeout(poll, HIDDEN_POLL_MS);
+        return;
+      }
       try {
         const data = await readRoomReactions(roomCode, sinceRef.current);
         if (cancelled) return;
@@ -113,9 +120,11 @@ export function QuickChat({
         if (sinceRef.current > 0) data.reactions.forEach(receive);
         sinceRef.current = data.reactions.at(-1)?.createdAt ?? data.serverNow;
       } catch {
-        // Messages are a nice-to-have; ignore network hiccups.
+        // Messages are a nice-to-have; back off instead of hammering the
+        // server while it or the database is struggling.
+        delay = ERROR_POLL_MS;
       }
-      if (!cancelled) timeout = window.setTimeout(poll, POLL_MS);
+      if (!cancelled) timeout = window.setTimeout(poll, delay);
     }
 
     void poll();
