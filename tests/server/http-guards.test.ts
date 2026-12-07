@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseAnswers } from "@/lib/server/http";
 import { checkRateLimit } from "@/lib/server/rate-limit";
-import { hasMeaningfulChange } from "@/lib/server/realtime";
+import { hasMeaningfulChange, nextWatchDelay } from "@/lib/server/realtime";
 
 describe("rate limit", () => {
   it("bloqueia depois do limite e reabre na janela seguinte", () => {
@@ -53,5 +53,26 @@ describe("hasMeaningfulChange", () => {
 
     expect(hasMeaningfulChange(round, { ...round, updatedAt: 9 })).toBe(false);
     expect(hasMeaningfulChange(lobby, { ...lobby, updatedAt: 9 })).toBe(true);
+  });
+});
+
+describe("nextWatchDelay", () => {
+  const at = (status: "lobby" | "round" | "results" | "finished") => ({
+    status,
+    roundNumber: null,
+    updatedAt: 1,
+  });
+
+  it("vigia depressa só durante a rodada", () => {
+    expect(nextWatchDelay(at("round"), 0, 2_500)).toBe(2_500);
+    expect(nextWatchDelay(at("lobby"), 0, 2_500)).toBe(5_000);
+    expect(nextWatchDelay(at("results"), 0, 2_500)).toBe(5_000);
+    expect(nextWatchDelay(at("finished"), 0, 2_500)).toBe(10_000);
+  });
+
+  it("recua após falhas até ao limite", () => {
+    expect(nextWatchDelay(at("round"), 1, 2_500)).toBe(5_000);
+    expect(nextWatchDelay(at("round"), 2, 2_500)).toBe(10_000);
+    expect(nextWatchDelay(null, 10, 2_500)).toBe(30_000);
   });
 });
