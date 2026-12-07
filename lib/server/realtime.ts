@@ -18,6 +18,10 @@ import { getRoomSignature } from "./room-repository";
  * Answer autosaves bump `updated_at` while a round is running, but answers are
  * private until STOP, so the watcher ignores plain `updated_at` changes during
  * a round and only reacts to status/round transitions there.
+ *
+ * Every watcher query keeps the database awake, so the poll interval follows
+ * the room status (fast only while a round or letter pick is live) and backs
+ * off when the database fails or the room is gone.
  */
 
 export type RoomRealtimeEvent = {
@@ -33,9 +37,20 @@ type RoomWatcher = {
   timer: ReturnType<typeof setTimeout> | null;
   last: RoomSignature | null;
   stopped: boolean;
+  failures: number;
 };
 
 const DEFAULT_WATCH_INTERVAL_MS = 2_500;
+const MAX_BACKOFF_MS = 30_000;
+
+/** How much slower than the base interval each room status is watched. */
+const STATUS_INTERVAL_FACTOR: Record<RoomSignature["status"], number> = {
+  "letter-selection": 1,
+  round: 1,
+  lobby: 2,
+  results: 2,
+  finished: 4,
+};
 
 const globalRealtime = globalThis as typeof globalThis & {
   stopRoomListeners?: Map<string, Set<Listener>>;
@@ -72,6 +87,23 @@ function emit(code: string, updatedAt: number) {
   }
 }
 
+/**
+ * Delay before the next watcher query: by room status when healthy, doubling
+ * per consecutive failure (or missing room) up to {@link MAX_BACKOFF_MS}.
+ */
+export function nextWatchDelay(
+  signature: RoomSignature | null,
+  failures: number,
+  baseInterval = getWatchInterval(),
+) {
+  if (failures > 0) {
+    return Math.min(baseInterval * 2 ** failures, MAX_BACKOFF_MS);
+  }
+  if (!signature) return baseInterval;
+
+  return baseInterval * STATUS_INTERVAL_FACTOR[signature.status];
+}
+
 export function hasMeaningfulChange(
   previous: RoomSignature | null,
   next: RoomSignature,
@@ -88,7 +120,12 @@ function startWatcher(code: string) {
   const watchers = getWatchers();
   if (watchers.has(code)) return;
 
-  const watcher: RoomWatcher = { timer: null, last: null, stopped: false };
+  const watcher: RoomWatcher = {
+    timer: null,
+    last: null,
+    stopped: false,
+    failures: 0,
+  };
   watchers.set(code, watcher);
 
   async function tick() {
@@ -101,16 +138,27 @@ function startWatcher(code: string) {
           emit(code, signature.updatedAt);
         }
         watcher.last = signature;
+        watcher.failures = 0;
+      } else {
+        // The room was deleted; keep checking, but rarely.
+        watcher.failures += 1;
       }
     } catch (error) {
-      console.error(`Realtime watcher failed for room ${code}.`, error);
+      watcher.failures += 1;
+      // Log the first failure of a streak only, not one line per retry.
+      if (watcher.failures === 1) {
+        console.error(`Realtime watcher failed for room ${code}.`, error);
+      }
     }
 
     if (!watcher.stopped) schedule();
   }
 
   function schedule() {
-    watcher.timer = setTimeout(() => void tick(), getWatchInterval());
+    watcher.timer = setTimeout(
+      () => void tick(),
+      nextWatchDelay(watcher.last, watcher.failures),
+    );
     watcher.timer.unref?.();
   }
 

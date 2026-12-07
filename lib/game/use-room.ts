@@ -121,7 +121,10 @@ export function useRoom(code: string) {
   useEffect(() => {
     if (!room?.code) return;
 
-    const events = new EventSource(`/api/rooms/${room.code}/events`);
+    const roomCode = room.code;
+    // Each open stream keeps a server function and a database watcher alive,
+    // so hidden tabs drop it and rely on the slow hidden poll instead.
+    let events: EventSource | null = null;
     const markRealtimeHealthy = () => {
       lastRealtimeAtRef.current = Date.now();
       setConnectionStatus("connected");
@@ -153,17 +156,41 @@ export function useRoom(code: string) {
       markConnectionFailure();
     };
 
-    events.addEventListener("connected", handleConnected);
-    events.addEventListener("heartbeat", handleHeartbeat);
-    events.addEventListener("room-updated", handleRealtimeUpdate);
-    events.addEventListener("error", handleError);
+    function openStream() {
+      if (events) return;
+      events = new EventSource(`/api/rooms/${roomCode}/events`);
+      events.addEventListener("connected", handleConnected);
+      events.addEventListener("heartbeat", handleHeartbeat);
+      events.addEventListener("room-updated", handleRealtimeUpdate);
+      events.addEventListener("error", handleError);
+    }
 
-    return () => {
+    function closeStream() {
+      if (!events) return;
       events.close();
       events.removeEventListener("connected", handleConnected);
       events.removeEventListener("heartbeat", handleHeartbeat);
       events.removeEventListener("room-updated", handleRealtimeUpdate);
       events.removeEventListener("error", handleError);
+      events = null;
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === "hidden") {
+        closeStream();
+      } else if (!events) {
+        openStream();
+        // A fresh stream only reports later changes; catch up on missed ones.
+        void refresh();
+      }
+    }
+
+    if (document.visibilityState !== "hidden") openStream();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      closeStream();
     };
   }, [markConnectionFailure, refresh, room?.code]);
 

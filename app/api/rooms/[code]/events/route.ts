@@ -1,5 +1,6 @@
 import { normalizeRoomCode } from "@/lib/game/engine";
-import { getRoom } from "@/lib/server/room-repository";
+import { handleRouteError } from "@/lib/server/http";
+import { getRoomSignature } from "@/lib/server/room-repository";
 import {
   subscribeToRoom,
   type RoomRealtimeEvent,
@@ -10,6 +11,11 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 const HEARTBEAT_INTERVAL = 15_000;
+/**
+ * Close the stream ourselves before `maxDuration` so the host never kills it
+ * with a timeout error; EventSource reconnects on its own after `retry`.
+ */
+const STREAM_LIFETIME = 240_000;
 
 export async function GET(
   request: Request,
@@ -17,9 +23,15 @@ export async function GET(
 ) {
   const { code: rawCode } = await params;
   const code = normalizeRoomCode(rawCode);
-  const room = await getRoom(code);
+  let signature;
+  try {
+    // Only an existence check: the full room is fetched by the client itself.
+    signature = await getRoomSignature(code);
+  } catch (error) {
+    return handleRouteError("api.rooms.events", error);
+  }
 
-  if (!room) {
+  if (!signature) {
     return Response.json(
       { error: "Não encontramos esta sala." },
       { status: 404 },
@@ -29,6 +41,12 @@ export async function GET(
   const encoder = new TextEncoder();
   let unsubscribe = () => {};
   let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let lifetime: ReturnType<typeof setTimeout> | undefined;
+
+  function stopTimers() {
+    if (heartbeat) clearInterval(heartbeat);
+    if (lifetime) clearTimeout(lifetime);
+  }
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -47,7 +65,7 @@ export async function GET(
       function close() {
         if (closed) return;
         closed = true;
-        if (heartbeat) clearInterval(heartbeat);
+        stopTimers();
         unsubscribe();
 
         try {
@@ -78,10 +96,11 @@ export async function GET(
           ),
         HEARTBEAT_INTERVAL,
       );
+      lifetime = setTimeout(close, STREAM_LIFETIME);
       request.signal.addEventListener("abort", close, { once: true });
     },
     cancel() {
-      if (heartbeat) clearInterval(heartbeat);
+      stopTimers();
       unsubscribe();
     },
   });
