@@ -112,10 +112,44 @@ export function queryPostgres<T extends QueryResultRow = QueryResultRow>(
   );
 }
 
+/**
+ * The newest schema objects. When all of them already exist the DDL below is
+ * skipped: `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` takes an ACCESS
+ * EXCLUSIVE lock even when the column is there, so running it on every cold
+ * start deadlocked with live game traffic and kept the database busy.
+ */
+const SCHEMA_PROBE_SQL = `
+  SELECT
+    to_regclass('public.votes') IS NOT NULL
+    AND to_regclass('public.rooms_public_idx') IS NOT NULL
+    AND (
+      SELECT count(*) FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'rooms'
+        AND column_name IN ('visibility', 'auto_start_at', 'letter_deadline_at')
+    ) = 3 AS ready
+`;
+
+async function isPostgresSchemaReady() {
+  const result = await queryPostgres<{ ready: boolean }>(SCHEMA_PROBE_SQL);
+  return result.rows[0]?.ready === true;
+}
+
 export function ensurePostgresSchema() {
   if (globalDatabase.stopPostgresSchema) return globalDatabase.stopPostgresSchema;
 
-  globalDatabase.stopPostgresSchema = queryPostgres(`
+  globalDatabase.stopPostgresSchema = isPostgresSchemaReady()
+    .then((ready) => (ready ? undefined : migratePostgresSchema()))
+    .catch((error) => {
+      globalDatabase.stopPostgresSchema = undefined;
+      throw error;
+    });
+
+  return globalDatabase.stopPostgresSchema;
+}
+
+function migratePostgresSchema() {
+  return queryPostgres(`
     CREATE TABLE IF NOT EXISTS rooms (
       code TEXT PRIMARY KEY,
       host_id TEXT NOT NULL,
@@ -213,14 +247,7 @@ export function ensurePostgresSchema() {
     ALTER TABLE rooms ADD COLUMN IF NOT EXISTS auto_start_at BIGINT;
     ALTER TABLE rooms ADD COLUMN IF NOT EXISTS letter_deadline_at BIGINT;
     CREATE INDEX IF NOT EXISTS rooms_public_idx ON rooms(visibility, status);
-  `)
-    .then(() => undefined)
-    .catch((error) => {
-      globalDatabase.stopPostgresSchema = undefined;
-      throw error;
-    });
-
-  return globalDatabase.stopPostgresSchema;
+  `).then(() => undefined);
 }
 
 export async function checkPostgresHealth() {
