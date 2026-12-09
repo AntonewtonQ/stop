@@ -26,6 +26,41 @@ export function normalizePostgresConnectionString(connectionString: string) {
   return url.toString();
 }
 
+/** SSL settings in the URL; `pg` lets them override the `ssl` option. */
+const URL_SSL_PARAMS = [
+  "sslmode",
+  "sslrootcert",
+  "sslcert",
+  "sslkey",
+  "uselibpqcompat",
+];
+
+/**
+ * Pool connection settings. Providers signed by their own CA (Supabase) need
+ * that CA to verify the server: with `DATABASE_CA_CERT` set, the URL's SSL
+ * parameters are dropped and the certificate is verified against it, host
+ * name included. Without it the URL decides, as before.
+ */
+export function buildPostgresConnectionConfig(
+  connectionString: string,
+  caCertificate = process.env.DATABASE_CA_CERT,
+) {
+  const ca = caCertificate?.replace(/\\n/g, "\n").trim();
+  if (!ca) {
+    return {
+      connectionString: normalizePostgresConnectionString(connectionString),
+    };
+  }
+
+  const url = new URL(connectionString);
+  for (const param of URL_SSL_PARAMS) url.searchParams.delete(param);
+
+  return {
+    connectionString: url.toString(),
+    ssl: { ca, rejectUnauthorized: true },
+  };
+}
+
 export function isTransientPostgresError(error: unknown) {
   const candidate = error as { code?: string; message?: string };
   const code = candidate?.code ?? "";
@@ -81,7 +116,7 @@ export function getPostgresPool() {
   if (globalDatabase.stopPostgresPool) return globalDatabase.stopPostgresPool;
 
   const pool = new Pool({
-    connectionString: normalizePostgresConnectionString(connectionString),
+    ...buildPostgresConnectionConfig(connectionString),
     max: 5,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: positiveNumber(

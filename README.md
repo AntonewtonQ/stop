@@ -298,6 +298,11 @@ Variáveis disponíveis:
 - `ROOM_RETENTION_FINISHED_HOURS=168` — retenção de partidas concluídas;
 - `ROOM_CLEANUP_INTERVAL_MINUTES=15` — intervalo da limpeza oportunística.
 - `POSTGRES_CONNECTION_TIMEOUT_MS=30000` — opcional, usado apenas no fallback PostgreSQL.
+- `DATABASE_CA_CERT` — opcional; certificado (PEM) da autoridade do fornecedor
+  PostgreSQL. Obrigatório no Supabase: transfere-o em *Database Settings → SSL
+  Configuration*. Com ele, o servidor é verificado contra esse certificado e os
+  parâmetros SSL da `DATABASE_URL` são ignorados. No Supabase, usa como
+  `DATABASE_URL` o endereço do pooler em modo transacção (porta 6543).
 
 ### Limitações da beta gratuita
 
