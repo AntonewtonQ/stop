@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildPostgresConnectionConfig,
   isTransientPostgresError,
   normalizePostgresConnectionString,
 } from "@/lib/server/database-postgres";
@@ -23,6 +24,43 @@ describe("configuração PostgreSQL", () => {
     );
 
     expect(new URL(connectionString).searchParams.get("sslmode")).toBe("require");
+  });
+
+  it("sem certificado próprio, mantém o SSL definido na URL", () => {
+    const config = buildPostgresConnectionConfig(
+      "postgresql://user:password@example.neon.tech/neondb?sslmode=require",
+      undefined,
+    );
+
+    expect(config.ssl).toBeUndefined();
+    expect(new URL(config.connectionString).searchParams.get("sslmode")).toBe(
+      "verify-full",
+    );
+  });
+
+  it("com certificado próprio (Supabase), verifica o servidor contra ele", () => {
+    const config = buildPostgresConnectionConfig(
+      "postgresql://user:password@aws-0-eu-central-1.pooler.supabase.com:6543/postgres?sslmode=require&uselibpqcompat=true",
+      "-----BEGIN CERTIFICATE-----\\nABC\\n-----END CERTIFICATE-----",
+    );
+    const url = new URL(config.connectionString);
+
+    expect(config.ssl).toEqual({
+      ca: "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----",
+      rejectUnauthorized: true,
+    });
+    expect(url.searchParams.has("sslmode")).toBe(false);
+    expect(url.searchParams.has("uselibpqcompat")).toBe(false);
+    expect(url.port).toBe("6543");
+  });
+
+  it("ignora um certificado vazio", () => {
+    const config = buildPostgresConnectionConfig(
+      "postgresql://user:password@example.neon.tech/neondb?sslmode=require",
+      "   ",
+    );
+
+    expect(config.ssl).toBeUndefined();
   });
 
   it("identifica apenas falhas transitórias de ligação para repetição", () => {
