@@ -2,11 +2,16 @@ import "server-only";
 
 import type { RoomSignature } from "./repository-shared";
 import { getRoomSignature } from "./room-repository";
+import { broadcastRoomEvent } from "./supabase-broadcast";
 
 /**
- * Room change notifications for Server-Sent Events.
+ * Room change notifications.
  *
- * Two sources feed the same listeners:
+ * With Supabase Realtime configured (see supabase-broadcast.ts) every change
+ * is also broadcast on the room's channel and browsers listen there, so they
+ * never open the stream below and no watcher queries the database.
+ *
+ * The Server-Sent Events fallback has two sources feeding the same listeners:
  *
  * 1. `publishRoomUpdate` — instant, but only reaches SSE connections held by
  *    the same server instance that handled the mutation.
@@ -177,6 +182,12 @@ function stopWatcher(code: string) {
 
 export function publishRoomUpdate(code: string, updatedAt = Date.now()) {
   emit(code, updatedAt);
+  broadcastRoomEvent(code, "room-updated", { updatedAt });
+}
+
+/** New reaction or quick message: listeners fetch the feed again. */
+export function publishRoomReactions(code: string) {
+  broadcastRoomEvent(code, "reactions");
 }
 
 export function subscribeToRoom(code: string, listener: Listener) {

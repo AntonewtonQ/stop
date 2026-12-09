@@ -7,6 +7,7 @@ import {
   readJsonBody,
 } from "@/lib/server/http";
 import { RATE_LIMITS } from "@/lib/server/rate-limit";
+import { publishRoomReactions } from "@/lib/server/realtime";
 import {
   addRoomReaction,
   isRoomSignal,
@@ -67,6 +68,7 @@ export async function POST(
       emoji: body.emoji,
       createdAt: Date.now(),
     });
+    publishRoomReactions(code);
 
     return jsonNoStore({ reaction }, { status: 201 });
   } catch (error) {
