@@ -16,6 +16,7 @@ import {
   ROOM_SYNC_POLL_INTERVAL,
   ROOM_SYNC_RESULTS_POLL_INTERVAL,
 } from "./constants";
+import { isRoomChannelAvailable, joinRoomChannel } from "./room-channel";
 import {
   readPlayerSession,
   readRoom,
@@ -39,6 +40,8 @@ export function useRoom(code: string) {
     useState<RoomConnectionStatus>("connected");
   const roomRef = useRef<Room | null>(null);
   const lastRealtimeAtRef = useRef(0);
+  /** True while the Supabase room channel is joined: no heartbeats there. */
+  const channelSubscribedRef = useRef(false);
   const trackedRealtimeErrorRef = useRef(false);
   const trackedRoomStateRef = useRef("");
 
@@ -122,9 +125,6 @@ export function useRoom(code: string) {
     if (!room?.code) return;
 
     const roomCode = room.code;
-    // Each open stream keeps a server function and a database watcher alive,
-    // so hidden tabs drop it and rely on the slow hidden poll instead.
-    let events: EventSource | null = null;
     const markRealtimeHealthy = () => {
       lastRealtimeAtRef.current = Date.now();
       setConnectionStatus("connected");
@@ -135,16 +135,16 @@ export function useRoom(code: string) {
     const handleHeartbeat = () => {
       markRealtimeHealthy();
     };
-    const handleRealtimeUpdate = (event: Event) => {
+    const handleRoomUpdated = (updatedAt: number | undefined) => {
       markRealtimeHealthy();
-      const payload = readRealtimePayload(event);
       const currentUpdatedAt = roomRef.current?.updatedAt ?? 0;
 
-      if (payload?.updatedAt && payload.updatedAt <= currentUpdatedAt) {
-        return;
-      }
+      if (updatedAt && updatedAt <= currentUpdatedAt) return;
 
       void refresh();
+    };
+    const handleRealtimeUpdate = (event: Event) => {
+      handleRoomUpdated(readRealtimePayload(event)?.updatedAt);
     };
     const handleError = () => {
       if (!trackedRealtimeErrorRef.current) {
@@ -155,6 +155,45 @@ export function useRoom(code: string) {
       }
       markConnectionFailure();
     };
+
+    if (isRoomChannelAvailable()) {
+      // Supabase Realtime: no server function or database watcher per tab,
+      // so the channel stays joined; hidden tabs just skip the fetches.
+      const handleVisible = () => {
+        if (document.visibilityState === "visible") void refresh();
+      };
+      const leave = joinRoomChannel(roomCode, {
+        onStatus(status) {
+          channelSubscribedRef.current = status === "subscribed";
+          if (status === "subscribed") {
+            markRealtimeHealthy();
+            // Catch up on anything sent while (re)joining.
+            void refresh();
+          } else if (status === "error") {
+            handleError();
+          }
+        },
+        onEvent(event, payload) {
+          if (event !== "room-updated") return;
+          if (document.visibilityState === "hidden") return;
+          handleRoomUpdated(
+            typeof payload.updatedAt === "number" ? payload.updatedAt : undefined,
+          );
+        },
+      });
+      document.addEventListener("visibilitychange", handleVisible);
+
+      return () => {
+        document.removeEventListener("visibilitychange", handleVisible);
+        channelSubscribedRef.current = false;
+        leave();
+      };
+    }
+
+    // Server-Sent Events fallback. Each open stream keeps a server function
+    // and a database watcher alive, so hidden tabs drop it and rely on the
+    // slow hidden poll instead.
+    let events: EventSource | null = null;
 
     function openStream() {
       if (events) return;
@@ -224,7 +263,8 @@ export function useRoom(code: string) {
       const currentRoom = roomRef.current;
       const realtimeIsFresh =
         connectionStatus === "connected" &&
-        Date.now() - lastRealtimeAtRef.current < ROOM_REALTIME_STALE_AFTER;
+        (channelSubscribedRef.current ||
+          Date.now() - lastRealtimeAtRef.current < ROOM_REALTIME_STALE_AFTER);
 
       if (currentRoom?.status === "round") {
         return realtimeIsFresh

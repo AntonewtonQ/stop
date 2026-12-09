@@ -298,6 +298,14 @@ Variáveis disponíveis:
 - `ROOM_RETENTION_FINISHED_HOURS=168` — retenção de partidas concluídas;
 - `ROOM_CLEANUP_INTERVAL_MINUTES=15` — intervalo da limpeza oportunística.
 - `POSTGRES_CONNECTION_TIMEOUT_MS=30000` — opcional, usado apenas no fallback PostgreSQL.
+- `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — opcionais;
+  com as duas, as mudanças de sala e os sinais do chat rápido chegam pelo
+  Supabase Realtime (Broadcast) e o servidor deixa de consultar a base de dados
+  para tempo real. São públicas e entram no bundle do browser: define-as antes
+  do build. Os canais só transportam sinais ("mudou, vai buscar"); o estado
+  vem sempre da API. Sem elas, o jogo usa o stream SSE com polling.
+- `SUPABASE_SECRET_KEY` — opcional; chave usada pelo servidor para enviar os
+  sinais em vez da chave publicável.
 - `DATABASE_CA_CERT` — opcional; certificado (PEM) da autoridade do fornecedor
   PostgreSQL. Obrigatório no Supabase: transfere-o em *Database Settings → SSL
   Configuration*. Com ele, o servidor é verificado contra esse certificado e os

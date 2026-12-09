@@ -9,6 +9,7 @@ import {
   toQuickMessageSignal,
   type QuickMessageId,
 } from "@/lib/game/quick-messages";
+import { joinRoomChannel } from "@/lib/game/room-channel";
 import { playGameSound } from "@/lib/game/sounds";
 import {
   readRoomReactions,
@@ -24,6 +25,8 @@ import styles from "./quick-chat.module.css";
 export const ROOM_REACTION_EVENT = "stop-room-reaction";
 
 const POLL_MS = 5_000;
+/** With the realtime channel up, polling is only a safety net. */
+const REALTIME_SAFETY_POLL_MS = 60_000;
 const HIDDEN_POLL_MS = 30_000;
 const ERROR_POLL_MS = 20_000;
 const MESSAGE_MS = 4_500;
@@ -48,8 +51,10 @@ type Bubble = {
 
 /**
  * Ready-made messages everyone in the room sees for a few seconds. It is the
- * room's only reactions poller (one request per player, even on CGNAT), and
+ * room's only reactions reader (one request per player, even on CGNAT), and
  * hands emoji reactions on to the results screen through a window event.
+ * With the Supabase room channel joined it reads only when the channel says
+ * there is something new; otherwise it polls.
  */
 export function QuickChat({
   roomCode,
@@ -86,6 +91,9 @@ export function QuickChat({
   useEffect(() => {
     let cancelled = false;
     let timeout: number | undefined;
+    let inFlight = false;
+    let readAgain = false;
+    let channelLive = false;
 
     function receive(reaction: RoomReaction) {
       if (reaction.playerId === session.id) return;
@@ -107,12 +115,25 @@ export function QuickChat({
       }
     }
 
+    function schedule(delay: number) {
+      if (cancelled) return;
+      window.clearTimeout(timeout);
+      timeout = window.setTimeout(() => void poll(), delay);
+    }
+
     async function poll() {
-      let delay = POLL_MS;
-      if (document.visibilityState === "hidden") {
-        if (!cancelled) timeout = window.setTimeout(poll, HIDDEN_POLL_MS);
+      if (cancelled) return;
+      if (inFlight) {
+        readAgain = true;
         return;
       }
+      if (document.visibilityState === "hidden") {
+        schedule(HIDDEN_POLL_MS);
+        return;
+      }
+
+      inFlight = true;
+      let delay = channelLive ? REALTIME_SAFETY_POLL_MS : POLL_MS;
       try {
         const data = await readRoomReactions(roomCode, sinceRef.current);
         if (cancelled) return;
@@ -123,14 +144,33 @@ export function QuickChat({
         // Messages are a nice-to-have; back off instead of hammering the
         // server while it or the database is struggling.
         delay = ERROR_POLL_MS;
+      } finally {
+        inFlight = false;
       }
-      if (!cancelled) timeout = window.setTimeout(poll, delay);
+
+      if (readAgain) {
+        readAgain = false;
+        schedule(0);
+      } else {
+        schedule(delay);
+      }
     }
+
+    const leaveChannel = joinRoomChannel(roomCode, {
+      onStatus(status) {
+        channelLive = status === "subscribed";
+        if (!channelLive && !inFlight) schedule(POLL_MS);
+      },
+      onEvent(event) {
+        if (event === "reactions") void poll();
+      },
+    });
 
     void poll();
     return () => {
       cancelled = true;
       if (timeout !== undefined) window.clearTimeout(timeout);
+      leaveChannel();
     };
   }, [roomCode, session.id]);
 
