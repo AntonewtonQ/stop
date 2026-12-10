@@ -162,7 +162,7 @@ function sendAction(
     : action();
 }
 
-export type VoiceAccess = { url: string; token: string };
+export type VoiceAccess = { iceServers: RTCIceServer[]; key: string };
 
 export async function requestVoiceAccess(code: string): Promise<VoiceAccess> {
   const normalizedCode = normalizeRoomCode(code);
@@ -176,14 +176,14 @@ export async function requestVoiceAccess(code: string): Promise<VoiceAccess> {
     VoiceAccess & { error: string }
   >;
 
-  if (!response.ok || !data.url || !data.token) {
+  if (!response.ok || !Array.isArray(data.iceServers) || !data.key) {
     throw new GameApiError(
       data.error ?? "Não foi possível ligar o chat de voz.",
       response.status,
     );
   }
 
-  return { url: data.url, token: data.token };
+  return { iceServers: data.iceServers, key: data.key };
 }
 
 export type RoomReaction = {

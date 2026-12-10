@@ -79,6 +79,10 @@
   opacity: 0.72;
 }
 
+.person[data-connecting] {
+  opacity: 0.45;
+}
+
 .mutedBadge {
   position: absolute;
   right: -0.2rem;

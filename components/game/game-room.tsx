@@ -115,9 +115,14 @@ export function GameRoom({
     <>
       <ConnectionNotice status={connectionStatus} onRetry={reconnect} />
       <SoundToggle />
-      {voiceEnabled && room && isMember ? (
+      {voiceEnabled && room && session && isMember ? (
         // Rendered outside the phase views so the call survives round changes.
-        <VoiceChat key={room.code} code={room.code} players={room.players} />
+        <VoiceChat
+          key={`voice-${room.code}`}
+          code={room.code}
+          selfId={session.id}
+          players={room.players}
+        />
       ) : null}
       {room && session && isMember ? (
         // Outside the phase views so messages survive phase changes.

@@ -109,14 +109,22 @@ expandido em `lib/game/word-validation.ts`.
 
 ## Chat de voz
 
-As salas têm chat de voz opcional (botão «Entrar na voz»), servido pela
-[LiveKit Cloud](https://cloud.livekit.io). O servidor do jogo apenas emite
-tokens de curta duração em `POST /api/rooms/[code]/voice` para jogadores
-autenticados; o áudio não passa pela nossa API nem é gravado.
+As salas têm chat de voz opcional (botão «Entrar na voz»), ponto a ponto: o
+áudio vai directamente entre os navegadores dos jogadores (WebRTC), sem servidor
+de voz, até 6 pessoas por chamada. O áudio não passa pela nossa API nem é
+gravado.
 
-1. Cria um projecto na LiveKit Cloud e gera uma chave em *Settings → Keys*.
-2. Define `LIVEKIT_URL`, `LIVEKIT_API_KEY` e `LIVEKIT_API_SECRET` na Vercel
-   (ou no Render). Sem estas variáveis o botão de voz fica escondido.
+- Os navegadores combinam a ligação pelo canal da sala no Supabase Realtime
+  (`voice:<código>`). Cada mensagem é assinada com uma chave que só
+  `POST /api/rooms/[code]/voice` entrega a jogadores autenticados da sala.
+- Quando uma rede não permite a ligação directa (comum em dados móveis), o
+  áudio passa pelo TURN da Cloudflare. A mesma rota emite credenciais TURN
+  de curta duração.
+
+1. Na Cloudflare, abre *Realtime → TURN Server* e cria uma chave TURN.
+2. Define `CLOUDFLARE_TURN_KEY_ID` e `CLOUDFLARE_TURN_API_TOKEN` na Vercel,
+   além das variáveis `NEXT_PUBLIC_SUPABASE_*`. Sem elas o botão de voz fica
+   escondido (para desenvolvimento local sem TURN basta `VOICE_SIGNING_SECRET`).
 
 ## Anúncios (AdSense)
 

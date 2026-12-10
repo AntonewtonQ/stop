@@ -43,7 +43,8 @@ export function isRoomChannelAvailable() {
   return typeof window !== "undefined" && readSupabaseRealtimeConfig() !== null;
 }
 
-function getClient() {
+/** The page's single Realtime connection, shared with the voice chat. */
+export function getRealtimeClient() {
   const config = readSupabaseRealtimeConfig();
   if (!config) return null;
 
@@ -62,7 +63,7 @@ function toStatus(state: string): RoomChannelStatus {
 
 function open(code: string, entry: Entry) {
   const start = () => {
-    const realtime = getClient();
+    const realtime = getRealtimeClient();
     if (entry.closed || !realtime) return;
 
     const channel = realtime.channel(roomChannelTopic(code));
