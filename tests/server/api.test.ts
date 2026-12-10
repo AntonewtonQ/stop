@@ -6,6 +6,7 @@ import { POST as actionRoute } from "@/app/api/rooms/[code]/actions/route";
 import { GET as eventsRoute } from "@/app/api/rooms/[code]/events/route";
 import { POST as joinRoute } from "@/app/api/rooms/[code]/join/route";
 import { POST as voiceRoute } from "@/app/api/rooms/[code]/voice/route";
+import { getVoiceRoomKey } from "@/lib/server/voice";
 import {
   GET as reactionsListRoute,
   POST as reactionsRoute,
@@ -645,19 +646,23 @@ describe("Route Handlers", () => {
   });
 
   describe("chat de voz", () => {
-    const env = ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"] as const;
+    const env = [
+      "VOICE_SIGNING_SECRET",
+      "NEXT_PUBLIC_SUPABASE_URL",
+      "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+    ] as const;
 
     function configureVoice() {
-      process.env.LIVEKIT_URL = "wss://jogastop-test.livekit.cloud";
-      process.env.LIVEKIT_API_KEY = "test-key";
-      process.env.LIVEKIT_API_SECRET = "test-secret-with-enough-length-123";
+      process.env.VOICE_SIGNING_SECRET = "test-voice-secret";
+      process.env.NEXT_PUBLIC_SUPABASE_URL = "https://ref.supabase.co";
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_test";
     }
 
     function clearVoice() {
       for (const key of env) delete process.env[key];
     }
 
-    it("responde 503 quando a LiveKit não está configurada", async () => {
+    it("responde 503 quando a voz não está configurada", async () => {
       clearVoice();
       const code = "VOX01";
       const host = makeSession("Ana", code);
@@ -673,12 +678,13 @@ describe("Route Handlers", () => {
       expect(response.status).toBe(503);
     });
 
-    it("emite token apenas para jogadores autenticados da sala", async () => {
+    it("entrega a chave da sala apenas a jogadores autenticados", async () => {
+      const code = "VOX02";
+      const host = makeSession("Ana", code);
+      await createRoute(jsonRequest("http://jogastop.test/api/rooms", { code, host }));
+      // After creating the room, so no room broadcast goes out to the network.
       configureVoice();
       try {
-        const code = "VOX02";
-        const host = makeSession("Ana", code);
-        await createRoute(jsonRequest("http://jogastop.test/api/rooms", { code, host }));
 
         const denied = await voiceRoute(
           jsonRequest(`http://jogastop.test/api/rooms/${code}/voice`, {
@@ -694,17 +700,14 @@ describe("Route Handlers", () => {
           }),
           context(code),
         );
-        const data = (await allowed.json()) as { url: string; token: string };
+        const data = (await allowed.json()) as {
+          key: string;
+          iceServers: { urls: string[] }[];
+        };
 
         expect(allowed.status).toBe(200);
-        expect(data.url).toBe("wss://jogastop-test.livekit.cloud");
-
-        const claims = JSON.parse(
-          Buffer.from(data.token.split(".")[1]!, "base64url").toString(),
-        ) as { sub: string; name: string; video: { room: string } };
-        expect(claims.sub).toBe(host.id);
-        expect(claims.name).toBe("Ana");
-        expect(claims.video.room).toBe(`jogastop-${code}`);
+        expect(data.key).toBe(getVoiceRoomKey(code, "test-voice-secret"));
+        expect(data.iceServers.length).toBeGreaterThan(0);
       } finally {
         clearVoice();
       }

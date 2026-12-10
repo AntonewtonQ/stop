@@ -10,147 +10,264 @@ import {
   Volume2,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { Room as VoiceRoom } from "livekit-client";
 
 import { Button } from "@/components/ui/button";
 import { requestVoiceAccess } from "@/lib/game/storage";
 import type { Player } from "@/lib/game/types";
+import { VoiceMesh, type VoicePeerState } from "@/lib/game/voice-mesh";
 import { useLanguage } from "@/lib/i18n/language-provider";
 import styles from "./voice-chat.module.css";
 
 type VoiceStatus = "idle" | "connecting" | "connected";
 
-type VoiceParticipant = {
-  id: string;
-  isMuted: boolean;
+/** Loudness (RMS of the waveform) above which someone counts as speaking. */
+const SPEAKING_LEVEL = 0.02;
+const SPEAKING_POLL_MS = 200;
+
+type Meter = { source: MediaStreamAudioSourceNode; analyser: AnalyserNode };
+
+/** Measures who is speaking, for the ring around their avatar. */
+class SpeakingMeter {
+  private readonly context: AudioContext | null;
+  private readonly meters = new Map<string, Meter>();
+  private readonly samples = new Float32Array(512);
+
+  constructor() {
+    const AudioContextClass =
+      typeof window === "undefined"
+        ? undefined
+        : (window.AudioContext ??
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext);
+    this.context = AudioContextClass ? new AudioContextClass() : null;
+    void this.context?.resume().catch(() => undefined);
+  }
+
+  watch(id: string, stream: MediaStream | null) {
+    this.unwatch(id);
+    if (!this.context || !stream || stream.getAudioTracks().length === 0) return;
+
+    const source = this.context.createMediaStreamSource(stream);
+    const analyser = this.context.createAnalyser();
+    analyser.fftSize = this.samples.length;
+    source.connect(analyser);
+    this.meters.set(id, { source, analyser });
+  }
+
+  unwatch(id: string) {
+    const meter = this.meters.get(id);
+    if (!meter) return;
+    meter.source.disconnect();
+    this.meters.delete(id);
+  }
+
+  speaking() {
+    const ids = new Set<string>();
+    for (const [id, { analyser }] of this.meters) {
+      analyser.getFloatTimeDomainData(this.samples);
+      let sum = 0;
+      for (const sample of this.samples) sum += sample * sample;
+      if (Math.sqrt(sum / this.samples.length) > SPEAKING_LEVEL) ids.add(id);
+    }
+    return ids;
+  }
+
+  close() {
+    for (const id of [...this.meters.keys()]) this.unwatch(id);
+    void this.context?.close().catch(() => undefined);
+  }
+}
+
+type Call = {
+  mesh: VoiceMesh;
+  stream: MediaStream | null;
+  meter: SpeakingMeter;
+  audio: Map<string, HTMLAudioElement>;
+  timer: ReturnType<typeof setInterval>;
 };
+
+async function openMicrophone() {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: {
+        autoGainControl: true,
+        echoCancellation: true,
+        noiseSuppression: true,
+      },
+      video: false,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function sameIds(a: Set<string>, b: Set<string>) {
+  if (a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+}
 
 export function VoiceChat({
   code,
+  selfId,
   players,
 }: {
   code: string;
+  selfId: string;
   players: Player[];
 }) {
   const { t } = useLanguage();
   const [status, setStatus] = useState<VoiceStatus>("idle");
   const [micEnabled, setMicEnabled] = useState(false);
-  const [participants, setParticipants] = useState<VoiceParticipant[]>([]);
+  const [hasMic, setHasMic] = useState(false);
+  const [peers, setPeers] = useState<VoicePeerState[]>([]);
   const [speakingIds, setSpeakingIds] = useState<Set<string>>(new Set());
   const [audioBlocked, setAudioBlocked] = useState(false);
-  const roomRef = useRef<VoiceRoom | null>(null);
+  const callRef = useRef<Call | null>(null);
   const audioContainerRef = useRef<HTMLDivElement>(null);
+  const playersRef = useRef(players);
+  const mountedRef = useRef(false);
 
-  const resetState = useCallback(() => {
-    roomRef.current = null;
+  useEffect(() => {
+    playersRef.current = players;
+    callRef.current?.mesh.syncMembers();
+  }, [players]);
+
+  const leave = useCallback((unloading = false) => {
+    const call = callRef.current;
+    callRef.current = null;
     setStatus("idle");
     setMicEnabled(false);
-    setParticipants([]);
+    setHasMic(false);
+    setPeers([]);
     setSpeakingIds(new Set());
     setAudioBlocked(false);
-    audioContainerRef.current?.replaceChildren();
+    if (!call) return;
+
+    clearInterval(call.timer);
+    call.mesh.stop({ unloading });
+    for (const track of call.stream?.getTracks() ?? []) track.stop();
+    for (const element of call.audio.values()) {
+      element.srcObject = null;
+      element.remove();
+    }
+    call.meter.close();
   }, []);
 
-  const leave = useCallback(() => {
-    const room = roomRef.current;
-    resetState();
-    void room?.disconnect();
-  }, [resetState]);
-
-  useEffect(() => () => void roomRef.current?.disconnect(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    // Closing the tab still tells the others, so they drop us at once.
+    const onPageHide = () => leave(true);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener("pagehide", onPageHide);
+      leave();
+    };
+  }, [leave]);
 
   async function join() {
     if (status !== "idle") return;
     setStatus("connecting");
+    // Created inside the click so browsers let it run.
+    const meter = new SpeakingMeter();
 
     try {
-      const [{ Room, RoomEvent, Track }, access] = await Promise.all([
-        import("livekit-client"),
+      const [access, stream] = await Promise.all([
         requestVoiceAccess(code),
+        openMicrophone(),
       ]);
-      const room = new Room({
-        adaptiveStream: true,
-        dynacast: true,
-        audioCaptureDefaults: {
-          autoGainControl: true,
-          echoCancellation: true,
-          noiseSuppression: true,
+      if (!mountedRef.current) {
+        // The room was left while we waited: do not keep the microphone on.
+        for (const track of stream?.getTracks() ?? []) track.stop();
+        meter.close();
+        return;
+      }
+      if (!stream) toast.warning(t("voice.micBlocked"));
+
+      const audio = new Map<string, HTMLAudioElement>();
+      const mesh = new VoiceMesh({
+        code,
+        selfId,
+        key: access.key,
+        iceServers: access.iceServers,
+        stream,
+        isMember: (id) => playersRef.current.some((player) => player.id === id),
+        events: {
+          onPeersChange: setPeers,
+          onRemoteStream: (id, remote) => {
+            audio.get(id)?.remove();
+            audio.delete(id);
+            meter.watch(id, remote);
+            if (!remote) return;
+
+            const element = new Audio();
+            element.autoplay = true;
+            element.srcObject = remote;
+            audioContainerRef.current?.append(element);
+            audio.set(id, element);
+            element.play().catch(() => setAudioBlocked(true));
+          },
+          onFull: () => {
+            toast.warning(t("voice.full"));
+            leave();
+          },
         },
       });
-      roomRef.current = room;
 
-      const syncParticipants = () => {
-        const all = [room.localParticipant, ...room.remoteParticipants.values()];
-        setParticipants(
-          all.map((participant) => ({
-            id: participant.identity,
-            isMuted: !participant.isMicrophoneEnabled,
-          })),
+      meter.watch(selfId, stream);
+      const timer = setInterval(() => {
+        const speaking = meter.speaking();
+        if (!stream?.getAudioTracks().some((track) => track.enabled)) {
+          speaking.delete(selfId);
+        }
+        setSpeakingIds((current) =>
+          sameIds(current, speaking) ? current : speaking,
         );
-      };
+      }, SPEAKING_POLL_MS);
 
-      room
-        .on(RoomEvent.TrackSubscribed, (track) => {
-          if (track.kind !== Track.Kind.Audio) return;
-          audioContainerRef.current?.append(track.attach());
-        })
-        .on(RoomEvent.TrackUnsubscribed, (track) => {
-          for (const element of track.detach()) element.remove();
-        })
-        .on(RoomEvent.ParticipantConnected, syncParticipants)
-        .on(RoomEvent.ParticipantDisconnected, syncParticipants)
-        .on(RoomEvent.TrackMuted, syncParticipants)
-        .on(RoomEvent.TrackUnmuted, syncParticipants)
-        .on(RoomEvent.LocalTrackPublished, syncParticipants)
-        .on(RoomEvent.LocalTrackUnpublished, syncParticipants)
-        .on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
-          setSpeakingIds(new Set(speakers.map((speaker) => speaker.identity)));
-        })
-        .on(RoomEvent.AudioPlaybackStatusChanged, () => {
-          setAudioBlocked(!room.canPlaybackAudio);
-        })
-        .on(RoomEvent.Disconnected, () => {
-          if (roomRef.current === room) resetState();
-        });
+      callRef.current = { mesh, stream, meter, audio, timer };
+      await mesh.start();
+      if (callRef.current?.mesh !== mesh) return;
 
-      await room.connect(access.url, access.token);
-      if (roomRef.current !== room) return;
-
-      try {
-        await room.localParticipant.setMicrophoneEnabled(true);
-        setMicEnabled(true);
-      } catch {
-        toast.warning(t("voice.micBlocked"));
-      }
-
-      setAudioBlocked(!room.canPlaybackAudio);
-      syncParticipants();
+      setHasMic(stream !== null);
+      setMicEnabled(stream !== null);
       setStatus("connected");
     } catch (error) {
       console.error(error);
+      if (!mountedRef.current) return;
       toast.error(t("voice.connectError"));
-      leave();
+      if (callRef.current) leave();
+      else {
+        meter.close();
+        setStatus("idle");
+      }
     }
   }
 
-  async function toggleMic() {
-    const room = roomRef.current;
-    if (!room) return;
-
-    try {
-      await room.localParticipant.setMicrophoneEnabled(!micEnabled);
-      setMicEnabled(!micEnabled);
-    } catch {
+  function toggleMic() {
+    const call = callRef.current;
+    if (!call || !hasMic) {
       toast.warning(t("voice.micBlocked"));
+      return;
     }
+    call.mesh.setMuted(micEnabled);
+    setMicEnabled(!micEnabled);
   }
 
   async function unlockAudio() {
-    await roomRef.current?.startAudio();
-    setAudioBlocked(!(roomRef.current?.canPlaybackAudio ?? true));
+    const elements = [...(callRef.current?.audio.values() ?? [])];
+    const results = await Promise.allSettled(
+      elements.map((element) => element.play()),
+    );
+    setAudioBlocked(results.some((result) => result.status === "rejected"));
   }
 
   const playersById = new Map(players.map((player) => [player.id, player]));
+  const participants = [
+    { id: selfId, muted: !micEnabled, connected: true },
+    ...peers,
+  ];
 
   return (
     <div className={styles.dock}>
@@ -181,20 +298,24 @@ export function VoiceChat({
               const player = playersById.get(participant.id);
               const speaking = speakingIds.has(participant.id);
               const name = player?.name ?? "?";
+              const label = !participant.connected
+                ? `${name} · ${t("voice.connecting")}`
+                : participant.muted
+                  ? `${name} · ${t("voice.muted")}`
+                  : name;
 
               return (
                 <li
                   key={participant.id}
                   className={styles.person}
-                  data-speaking={speaking || undefined}
-                  data-muted={participant.isMuted || undefined}
+                  data-speaking={(speaking && participant.connected) || undefined}
+                  data-muted={participant.muted || undefined}
+                  data-connecting={!participant.connected || undefined}
                   style={{ background: player?.color }}
-                  title={
-                    participant.isMuted ? `${name} · ${t("voice.muted")}` : name
-                  }
+                  title={label}
                 >
                   {player?.initials ?? "?"}
-                  {participant.isMuted ? (
+                  {participant.muted ? (
                     <MicOff className={styles.mutedBadge} aria-hidden />
                   ) : null}
                 </li>
@@ -220,7 +341,7 @@ export function VoiceChat({
             aria-pressed={!micEnabled}
             className={styles.iconButton}
             data-off={!micEnabled || undefined}
-            onClick={() => void toggleMic()}
+            onClick={toggleMic}
             title={t(micEnabled ? "voice.mute" : "voice.unmute")}
             type="button"
             variant="outline"
@@ -231,7 +352,7 @@ export function VoiceChat({
           <Button
             aria-label={t("voice.leave")}
             className={styles.leaveButton}
-            onClick={leave}
+            onClick={() => leave()}
             title={t("voice.leave")}
             type="button"
           >

@@ -16,7 +16,10 @@ import { createVoiceAccess, isVoiceConfigured } from "@/lib/server/voice";
 
 export const runtime = "nodejs";
 
-/** Issues a LiveKit token so an authenticated player can join the room's voice chat. */
+/**
+ * Gives an authenticated player what the peer-to-peer voice chat needs: the
+ * room's signing key and ICE servers (STUN and short-lived TURN credentials).
+ */
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ code: string }> },
@@ -42,11 +45,7 @@ export async function POST(
       throw new RoomRepositoryError("Não encontramos esta sala.", 404);
     }
 
-    const access = await createVoiceAccess({
-      roomCode: room.code,
-      playerId: player.id,
-      playerName: player.name,
-    });
+    const access = await createVoiceAccess(room.code);
     if (!access) {
       throw new RoomRepositoryError("O chat de voz não está disponível.", 503);
     }

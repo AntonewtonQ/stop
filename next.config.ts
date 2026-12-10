@@ -1,8 +1,8 @@
 import type { NextConfig } from "next";
 
 // A strict Content-Security-Policy is intentionally not set here: AdSense
-// injects scripts and iframes from many Google domains and LiveKit needs
-// wss:// connections to the project URL, which makes a CSP brittle.
+// injects scripts and iframes from many Google domains, which makes a CSP
+// brittle.
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
