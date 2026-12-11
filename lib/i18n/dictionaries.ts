@@ -248,7 +248,11 @@ export const pt = {
   "voice.micBlocked":
     "Não conseguimos usar o microfone. Estás só a ouvir; permite o acesso no navegador para falar.",
   "voice.connectError": "Não foi possível ligar o chat de voz. Tenta novamente.",
-  "voice.full": "A chamada de voz já está cheia (máximo 6 pessoas).",
+  "voice.speak": "Falar com a sala",
+  "voice.tapToListen": "Toca para ouvir a sala",
+  "voice.listeners": "{count} a ouvir",
+  "voice.tooManySpeakers":
+    "Já há {count} pessoas a falar. Espera que alguém silencie o microfone.",
   "ads.label": "Publicidade",
   "game.roomNotFoundTitle": "Não encontramos esta sala.",
   "game.roomNotFoundBody": "Confirma o código ou cria uma nova para continuar.",
@@ -707,7 +711,11 @@ export const en: Dictionary = {
   "voice.micBlocked":
     "We couldn't use your microphone. You're listening only; allow access in your browser to talk.",
   "voice.connectError": "Couldn't connect to voice chat. Please try again.",
-  "voice.full": "The voice call is already full (6 people at most).",
+  "voice.speak": "Talk to the room",
+  "voice.tapToListen": "Tap to hear the room",
+  "voice.listeners": "{count} listening",
+  "voice.tooManySpeakers":
+    "{count} people are already talking. Wait for someone to mute.",
   "ads.label": "Advertisement",
   "game.roomNotFoundTitle": "We could not find this room.",
   "game.roomNotFoundBody": "Check the code or create a new room to continue.",
@@ -1162,7 +1170,11 @@ export const fr: Dictionary = {
   "voice.micBlocked":
     "Impossible d'utiliser ton micro. Tu écoutes seulement ; autorise l'accès dans le navigateur pour parler.",
   "voice.connectError": "Impossible de rejoindre le chat vocal. Réessaie.",
-  "voice.full": "L'appel vocal est déjà complet (6 personnes maximum).",
+  "voice.speak": "Parler à la salle",
+  "voice.tapToListen": "Touche pour écouter la salle",
+  "voice.listeners": "{count} à l'écoute",
+  "voice.tooManySpeakers":
+    "{count} personnes parlent déjà. Attends qu'une personne coupe son micro.",
   "ads.label": "Publicité",
   "game.roomNotFoundTitle": "Cette salle est introuvable.",
   "game.roomNotFoundBody": "Vérifie le code ou crée une nouvelle salle.",

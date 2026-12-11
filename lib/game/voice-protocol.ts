@@ -7,8 +7,11 @@
  * can neither join the call nor stand in the middle of one.
  */
 
-/** Peers per browser: 6 people in a call at most (audio-only mesh). */
-export const VOICE_MAX_PEERS = 5;
+/**
+ * Microphones on at once in a room. Everyone else only listens, and listeners
+ * do not connect to each other, so a speaker sends one stream per listener.
+ */
+export const VOICE_MAX_SPEAKERS = 5;
 
 /** Signals older than this are dropped (replays, clock skew). */
 export const VOICE_SIGNAL_MAX_AGE_MS = 60_000;
@@ -21,7 +24,6 @@ const MAX_BODY_LENGTH = 64_000;
 export type VoiceSignalType =
   | "hello"
   | "bye"
-  | "full"
   | "state"
   | "description"
   | "candidates";
@@ -29,7 +31,6 @@ export type VoiceSignalType =
 const SIGNAL_TYPES = new Set<VoiceSignalType>([
   "hello",
   "bye",
-  "full",
   "state",
   "description",
   "candidates",
