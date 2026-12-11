@@ -37,7 +37,7 @@ export const pt = {
   "landing.communityNav": "Comunidade WhatsApp",
   "landing.communityShort": "Comunidade",
   "landing.playNow": "Jogar agora",
-  "landing.heroEyebrow": "O STOP feito para jogar online",
+  "landing.communityBadge": "Entra na comunidade no WhatsApp",
   "landing.heroTitle": "Pensa rápido.",
   "landing.heroTitleAccent": "Marca grande.",
   "landing.heroLead":
@@ -505,7 +505,7 @@ export const en: Dictionary = {
   "landing.communityNav": "WhatsApp community",
   "landing.communityShort": "Community",
   "landing.playNow": "Play now",
-  "landing.heroEyebrow": "The classic STOP game, now online",
+  "landing.communityBadge": "Join our WhatsApp community",
   "landing.heroTitle": "Think fast.",
   "landing.heroTitleAccent": "Score big.",
   "landing.heroLead":
@@ -966,7 +966,7 @@ export const fr: Dictionary = {
   "landing.communityNav": "Communauté WhatsApp",
   "landing.communityShort": "Communauté",
   "landing.playNow": "Jouer maintenant",
-  "landing.heroEyebrow": "Le jeu STOP classique, maintenant en ligne",
+  "landing.communityBadge": "Rejoins la communauté WhatsApp",
   "landing.heroTitle": "Pense vite.",
   "landing.heroTitleAccent": "Marque gros.",
   "landing.heroLead":
