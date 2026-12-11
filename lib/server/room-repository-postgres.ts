@@ -296,8 +296,10 @@ async function persistRoom(
     ],
   );
 
-  await client.query("DELETE FROM players WHERE room_code = $1", [room.code]);
-  for (const [position, player] of persistedRoom.players.entries()) {
+  // Every child row is rewritten with one multi-row INSERT per table. The room
+  // row stays locked for the whole transaction, so a row-by-row rewrite (one
+  // round trip per answer) held up every other request for a busy room.
+  const players = persistedRoom.players.map((player, position) => {
     const token = sessionTokens[player.id]
       ? hashToken(sessionTokens[player.id])
       : existingTokens[player.id];
@@ -307,25 +309,38 @@ async function persistRoom(
         401,
       );
     }
+    return { player, position, token };
+  });
 
+  await client.query("DELETE FROM players WHERE room_code = $1", [room.code]);
+  if (players.length > 0) {
     await client.query(
       `INSERT INTO players (
         id, room_code, session_token, name, initials, color, avatar_id, is_host,
         is_online, last_seen_at, joined_at, position
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      )
+      SELECT id, $1, session_token, name, initials, color, avatar_id, is_host,
+        is_online, last_seen_at, joined_at, position
+      FROM unnest(
+        $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[],
+        $8::boolean[], $9::boolean[], $10::bigint[], $11::bigint[], $12::int[]
+      ) AS t(
+        id, session_token, name, initials, color, avatar_id, is_host,
+        is_online, last_seen_at, joined_at, position
+      )`,
       [
-        player.id,
         persistedRoom.code,
-        token,
-        player.name,
-        player.initials,
-        player.color,
-        player.avatarId,
-        player.isHost,
-        player.isOnline,
-        player.lastSeenAt,
-        player.joinedAt,
-        position,
+        players.map(({ player }) => player.id),
+        players.map(({ token }) => token),
+        players.map(({ player }) => player.name),
+        players.map(({ player }) => player.initials),
+        players.map(({ player }) => player.color),
+        players.map(({ player }) => player.avatarId),
+        players.map(({ player }) => player.isHost),
+        players.map(({ player }) => player.isOnline),
+        players.map(({ player }) => player.lastSeenAt),
+        players.map(({ player }) => player.joinedAt),
+        players.map(({ position }) => position),
       ],
     );
   }
@@ -336,76 +351,132 @@ async function persistRoom(
   if (persistedRoom.round) {
     roundMap.set(persistedRoom.round.number, persistedRoom.round);
   }
+  const rounds = [...roundMap.values()].sort((a, b) => a.number - b.number);
+  if (rounds.length === 0) return persistedRoom;
 
-  for (const round of [...roundMap.values()].sort((a, b) => a.number - b.number)) {
+  await client.query(
+    `INSERT INTO rounds (
+      room_code, number, commander_id, letter, started_at, duration,
+      stopped_at, stopped_by, result_json
+    )
+    SELECT $1, number, commander_id, letter, started_at, duration,
+      stopped_at, stopped_by, result_json::jsonb
+    FROM unnest(
+      $2::int[], $3::text[], $4::text[], $5::bigint[], $6::int[],
+      $7::bigint[], $8::text[], $9::text[]
+    ) AS t(
+      number, commander_id, letter, started_at, duration,
+      stopped_at, stopped_by, result_json
+    )`,
+    [
+      persistedRoom.code,
+      rounds.map((round) => round.number),
+      rounds.map((round) => round.commanderId),
+      rounds.map((round) => round.letter),
+      rounds.map((round) => round.startedAt),
+      rounds.map((round) => round.duration),
+      rounds.map((round) => round.stoppedAt),
+      rounds.map((round) => round.stoppedBy),
+      rounds.map((round) => (round.result ? JSON.stringify(round.result) : null)),
+    ],
+  );
+
+  const answers = rounds.flatMap((round) =>
+    Object.entries(round.answers).flatMap(([playerId, playerAnswers]) =>
+      Object.entries(playerAnswers).map(([category, answer]) => ({
+        round: round.number,
+        playerId,
+        category,
+        answer,
+        score: round.result?.players[playerId]?.answers[category],
+      })),
+    ),
+  );
+  if (answers.length > 0) {
     await client.query(
-      `INSERT INTO rounds (
-        room_code, number, commander_id, letter, started_at, duration,
-        stopped_at, stopped_by, result_json
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
+      `INSERT INTO answers (
+        room_code, round_number, player_id, category, answer, points,
+        score_status, validation_status, challenge_id
+      )
+      SELECT $1, round_number, player_id, category, answer, points,
+        score_status, validation_status, challenge_id
+      FROM unnest(
+        $2::int[], $3::text[], $4::text[], $5::text[], $6::int[],
+        $7::text[], $8::text[], $9::text[]
+      ) AS t(
+        round_number, player_id, category, answer, points,
+        score_status, validation_status, challenge_id
+      )`,
       [
         persistedRoom.code,
-        round.number,
-        round.commanderId,
-        round.letter,
-        round.startedAt,
-        round.duration,
-        round.stoppedAt,
-        round.stoppedBy,
-        round.result ? JSON.stringify(round.result) : null,
+        answers.map((row) => row.round),
+        answers.map((row) => row.playerId),
+        answers.map((row) => row.category),
+        answers.map((row) => row.answer),
+        answers.map((row) => row.score?.points ?? null),
+        answers.map((row) => row.score?.status ?? null),
+        answers.map((row) => row.score?.validation ?? null),
+        answers.map((row) => row.score?.challengeId ?? null),
       ],
     );
+  }
 
-    for (const [playerId, playerAnswers] of Object.entries(round.answers)) {
-      for (const [category, answer] of Object.entries(playerAnswers)) {
-        const score = round.result?.players[playerId]?.answers[category];
-        await client.query(
-          `INSERT INTO answers (
-            room_code, round_number, player_id, category, answer, points,
-            score_status, validation_status, challenge_id
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [
-            persistedRoom.code,
-            round.number,
-            playerId,
-            category,
-            answer,
-            score?.points ?? null,
-            score?.status ?? null,
-            score?.validation ?? null,
-            score?.challengeId ?? null,
-          ],
-        );
-      }
-    }
+  const challenges = rounds.flatMap((round) =>
+    Object.values(round.result?.challenges ?? {}).map((challenge) => ({
+      round: round.number,
+      challenge,
+    })),
+  );
+  if (challenges.length > 0) {
+    await client.query(
+      `INSERT INTO challenges (
+        room_code, round_number, id, category, answer, normalized_answer,
+        status, player_ids_json
+      )
+      SELECT $1, round_number, id, category, answer, normalized_answer,
+        status, player_ids_json::jsonb
+      FROM unnest(
+        $2::int[], $3::text[], $4::text[], $5::text[], $6::text[],
+        $7::text[], $8::text[]
+      ) AS t(
+        round_number, id, category, answer, normalized_answer,
+        status, player_ids_json
+      )`,
+      [
+        persistedRoom.code,
+        challenges.map((row) => row.round),
+        challenges.map((row) => row.challenge.id),
+        challenges.map((row) => row.challenge.category),
+        challenges.map((row) => row.challenge.answer),
+        challenges.map((row) => row.challenge.normalizedAnswer),
+        challenges.map((row) => row.challenge.status),
+        challenges.map((row) => JSON.stringify(row.challenge.playerIds)),
+      ],
+    );
+  }
 
-    for (const challenge of Object.values(round.result?.challenges ?? {})) {
-      await client.query(
-        `INSERT INTO challenges (
-          room_code, round_number, id, category, answer, normalized_answer,
-          status, player_ids_json
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
-        [
-          persistedRoom.code,
-          round.number,
-          challenge.id,
-          challenge.category,
-          challenge.answer,
-          challenge.normalizedAnswer,
-          challenge.status,
-          JSON.stringify(challenge.playerIds),
-        ],
-      );
-
-      for (const [playerId, vote] of Object.entries(challenge.votes)) {
-        await client.query(
-          `INSERT INTO votes (
-            room_code, round_number, challenge_id, player_id, vote
-          ) VALUES ($1, $2, $3, $4, $5)`,
-          [persistedRoom.code, round.number, challenge.id, playerId, vote],
-        );
-      }
-    }
+  const votes = challenges.flatMap(({ round, challenge }) =>
+    Object.entries(challenge.votes).map(([playerId, vote]) => ({
+      round,
+      challengeId: challenge.id,
+      playerId,
+      vote,
+    })),
+  );
+  if (votes.length > 0) {
+    await client.query(
+      `INSERT INTO votes (room_code, round_number, challenge_id, player_id, vote)
+      SELECT $1, round_number, challenge_id, player_id, vote
+      FROM unnest($2::int[], $3::text[], $4::text[], $5::text[])
+        AS t(round_number, challenge_id, player_id, vote)`,
+      [
+        persistedRoom.code,
+        votes.map((row) => row.round),
+        votes.map((row) => row.challengeId),
+        votes.map((row) => row.playerId),
+        votes.map((row) => row.vote),
+      ],
+    );
   }
 
   return persistedRoom;
