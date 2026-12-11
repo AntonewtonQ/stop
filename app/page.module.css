@@ -28,6 +28,7 @@
 
 .nav a {
   position: relative;
+  white-space: nowrap;
   color: var(--petroleum);
   font-size: 0.8rem;
   font-weight: 800;
@@ -758,6 +759,10 @@
 }
 
 @media (max-width: 1050px) {
+  .nav {
+    gap: 1.25rem;
+  }
+
   .hero {
     min-height: auto;
     grid-template-columns: minmax(0, 1fr);
@@ -781,6 +786,13 @@
 
   .featureStrip {
     margin-top: 0;
+  }
+}
+
+@media (max-width: 900px) {
+  /* Links to sections of this page give way to the other pages. */
+  .navAnchor {
+    display: none;
   }
 }
 
