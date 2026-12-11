@@ -1,7 +1,9 @@
 import { normalizeRoomCode } from "@/lib/game/engine";
+import { ROOM_VERSION_HEADER } from "@/lib/game/room-version";
 import {
   authenticatePlayer,
   getRoom,
+  getRoomSignature,
 } from "@/lib/server/room-repository";
 import { getRoomView } from "@/lib/server/room-view";
 
@@ -12,8 +14,24 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ code: string }> },
 ) {
-  const { code } = await params;
-  const room = await getRoom(normalizeRoomCode(code));
+  const { code: rawCode } = await params;
+  const code = normalizeRoomCode(rawCode);
+
+  // Clients send the version they hold; while it is still current a one-row
+  // lookup answers instead of reading the whole room. The answer carries no
+  // room data, so it needs no session check.
+  const knownVersion = Number(request.headers.get(ROOM_VERSION_HEADER));
+  if (Number.isFinite(knownVersion) && knownVersion > 0) {
+    const signature = await getRoomSignature(code);
+    if (signature && signature.updatedAt === knownVersion) {
+      return new Response(null, {
+        status: 204,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+  }
+
+  const room = await getRoom(code);
 
   if (!room) {
     return Response.json(

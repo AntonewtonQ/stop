@@ -1,8 +1,18 @@
 import "server-only";
 
+import { attachDatabasePool } from "@vercel/functions";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 
 const DEFAULT_CONNECTION_TIMEOUT_MS = 30_000;
+/**
+ * Supavisor caps client connections for the whole project (200 on the
+ * current plan) and every warm function instance holds its own pool. Small,
+ * quickly released pools keep busy hours under that cap: one game request
+ * needs a single connection, so three per instance leave room for overlap
+ * (a request waiting on a busy room's lock still holds its slot).
+ */
+const POOL_MAX_CONNECTIONS = 3;
+const POOL_IDLE_TIMEOUT_MS = 5_000;
 const MAX_CONNECT_ATTEMPTS = 2;
 
 const globalDatabase = globalThis as typeof globalThis & {
@@ -80,6 +90,9 @@ export function isTransientPostgresError(error: unknown) {
       "ETIMEDOUT",
     ].includes(code) ||
     message.includes("timeout exceeded when trying to connect") ||
+    // Supavisor refuses new clients while the project is at its cap; one
+    // later attempt usually finds a slot another instance has released.
+    message.includes("max client connections reached") ||
     message.includes("connection terminated") ||
     message.includes("timeout expired")
   );
@@ -117,8 +130,8 @@ export function getPostgresPool() {
 
   const pool = new Pool({
     ...buildPostgresConnectionConfig(connectionString),
-    max: 5,
-    idleTimeoutMillis: 30_000,
+    max: POOL_MAX_CONNECTIONS,
+    idleTimeoutMillis: POOL_IDLE_TIMEOUT_MS,
     connectionTimeoutMillis: positiveNumber(
       process.env.POSTGRES_CONNECTION_TIMEOUT_MS,
       DEFAULT_CONNECTION_TIMEOUT_MS,
@@ -130,6 +143,9 @@ export function getPostgresPool() {
   pool.on("error", (error) => {
     console.error("Unexpected idle PostgreSQL connection error.", error);
   });
+  // Keeps a suspending instance alive just long enough to close its idle
+  // connections, so they stop counting against the Supavisor cap.
+  attachDatabasePool(pool);
   globalDatabase.stopPostgresPool = pool;
   return pool;
 }

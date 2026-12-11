@@ -63,7 +63,7 @@ export function useRoom(code: string) {
 
   const refresh = useCallback(async () => {
     try {
-      const nextRoom = await readRoom(code);
+      const nextRoom = await readRoom(code, roomRef.current);
       applyRoomUpdate(nextRoom);
       setSession(readPlayerSession(code));
       setConnectionStatus("connected");

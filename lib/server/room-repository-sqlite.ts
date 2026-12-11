@@ -203,7 +203,11 @@ export function listRoomsForInsights({
 
 function persistRoom(room: Room, sessionTokens: Record<string, string> = {}) {
   const database = getDatabase();
-  const persistedRoom = { ...room, updatedAt: Date.now() };
+  // Only ever goes up: clients skip reading a room whose version they hold.
+  const persistedRoom = {
+    ...room,
+    updatedAt: Math.max(Date.now(), room.updatedAt + 1),
+  };
   const existingTokens = Object.fromEntries(
     (
       database
@@ -489,17 +493,16 @@ export function updateStoredPresence(
     const room = getRoom(code);
     if (!room) throw new RoomRepositoryError("Não encontramos esta sala.", 404);
 
+    // Any online status change is persisted, which also moves the room's
+    // version on so clients holding the old one fetch it again.
+    const changed =
+      (isOnline && !Boolean(previous?.is_online)) || stalePlayers.changes > 0;
     const reconciledRoom = reconcileRoomPresence(room);
     const leadershipChanged = reconciledRoom !== room;
-    const nextRoom = leadershipChanged ? persistRoom(reconciledRoom) : room;
+    const nextRoom =
+      leadershipChanged || changed ? persistRoom(reconciledRoom) : room;
 
-    return {
-      room: nextRoom,
-      changed:
-        (isOnline && !Boolean(previous?.is_online)) ||
-        stalePlayers.changes > 0 ||
-        leadershipChanged,
-    };
+    return { room: nextRoom, changed: changed || leadershipChanged };
   });
 }
 

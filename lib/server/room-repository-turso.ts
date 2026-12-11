@@ -303,7 +303,11 @@ async function persistRoom(
   room: Room,
   sessionTokens: Record<string, string> = {},
 ) {
-  const persistedRoom = { ...room, updatedAt: Date.now() };
+  // Only ever goes up: clients skip reading a room whose version they hold.
+  const persistedRoom = {
+    ...room,
+    updatedAt: Math.max(Date.now(), room.updatedAt + 1),
+  };
   const existingTokenRows = await query<{ id: string; session_token: string }>(
     database,
     "SELECT id, session_token FROM players WHERE room_code = ?",
@@ -596,10 +600,11 @@ export function saveStoredRoundAnswers(
       );
     }
 
-    await execute(database, "UPDATE rooms SET updated_at = ? WHERE code = ?", [
-      Date.now(),
-      code,
-    ]);
+    await execute(
+      database,
+      "UPDATE rooms SET updated_at = MAX(updated_at + 1, ?) WHERE code = ?",
+      [Date.now(), code],
+    );
 
     const room = await getRoomFrom(database, code);
     if (!room) throw new RoomRepositoryError("Não encontramos esta sala.", 404);
@@ -733,12 +738,14 @@ export function updateStoredPresenceLight(
       }
     }
 
-    await execute(database, "UPDATE rooms SET updated_at = ? WHERE code = ?", [
-      now,
-      code,
-    ]);
+    const bumped = await queryOne<{ updated_at: number }>(
+      database,
+      `UPDATE rooms SET updated_at = MAX(updated_at + 1, ?) WHERE code = ?
+       RETURNING updated_at`,
+      [now, code],
+    );
 
-    return { code, changed: true, updatedAt: now };
+    return { code, changed: true, updatedAt: Number(bumped?.updated_at ?? now) };
   });
 }
 
