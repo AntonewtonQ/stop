@@ -251,7 +251,13 @@ async function persistRoom(
   room: Room,
   sessionTokens: Record<string, string> = {},
 ) {
-  const persistedRoom = { ...room, updatedAt: Date.now() };
+  // The version only ever goes up, even for two writes in the same
+  // millisecond or from instances whose clocks disagree: clients skip
+  // reading the room again while its version matches the one they hold.
+  const persistedRoom = {
+    ...room,
+    updatedAt: Math.max(Date.now(), room.updatedAt + 1),
+  };
   const tokenResult = await client.query<{ id: string; session_token: string }>(
     "SELECT id, session_token FROM players WHERE room_code = $1",
     [room.code],
@@ -549,7 +555,9 @@ export function joinStoredRoom(
     if (nextRoom === room) {
       throw new RoomRepositoryError("Não podes entrar nesta sala agora.", 409);
     }
-    return persistRoom(client, nextRoom, { [session.id]: session.token });
+    return persistRoom(client, reconcileRoomPresence(nextRoom), {
+      [session.id]: session.token,
+    });
   });
 }
 
@@ -569,7 +577,10 @@ export function mutateStoredRoom(
     if (nextRoom === room) {
       throw new RoomRepositoryError("Esta acção já não está disponível.", 409);
     }
-    return persistRoom(client, nextRoom);
+    // Presence rules (host, commander, public lobby seats) are applied on
+    // every write, so heartbeats only need the room when someone's online
+    // status changes.
+    return persistRoom(client, reconcileRoomPresence(nextRoom));
   });
 }
 
@@ -636,6 +647,59 @@ export function updateStoredPresence(
         Boolean(stalePlayers.rowCount) ||
         leadershipChanged,
     };
+  });
+}
+
+/**
+ * The heartbeat browsers send every few seconds. It only stamps the player's
+ * `last_seen_at` and marks stale players offline; the whole room is read
+ * (and its presence rules applied) only when someone's online status
+ * changed. Reading every room on every heartbeat was most of the database's
+ * outbound traffic.
+ */
+export function updateStoredPresenceLight(
+  code: string,
+  playerId: string,
+  token: string,
+  isOnline: boolean,
+) {
+  return withTransaction(async (client) => {
+    // Writes to a room rewrite all of its players, so heartbeats still wait
+    // their turn: otherwise one could be overwritten by an older copy.
+    await lockRoom(client, code);
+    await authenticateWith(client, code, playerId, token);
+    const now = Date.now();
+
+    const previous = await client.query<{ is_online: boolean }>(
+      `SELECT is_online FROM players WHERE room_code = $1 AND id = $2`,
+      [code, playerId],
+    );
+    await client.query(
+      isOnline
+        ? `UPDATE players SET is_online = TRUE, last_seen_at = $1
+           WHERE room_code = $2 AND id = $3`
+        : `UPDATE players SET last_seen_at = $1
+           WHERE room_code = $2 AND id = $3`,
+      [now, code, playerId],
+    );
+    const stalePlayers = await client.query(
+      `UPDATE players SET is_online = FALSE
+       WHERE room_code = $1 AND is_online = TRUE AND last_seen_at < $2`,
+      [code, now - PRESENCE_DISCONNECT_GRACE],
+    );
+
+    const wentOnline = isOnline && !previous.rows[0]?.is_online;
+    if (!wentOnline && !stalePlayers.rowCount) {
+      return { code, changed: false, updatedAt: now };
+    }
+
+    const room = await getRoomFrom(client, code);
+    if (!room) throw new RoomRepositoryError("Não encontramos esta sala.", 404);
+
+    // Persisting also moves the room's version on, so every client fetches
+    // the new online statuses even when no presence rule changed anything.
+    const nextRoom = await persistRoom(client, reconcileRoomPresence(room));
+    return { code, changed: true, updatedAt: nextRoom.updatedAt };
   });
 }
 

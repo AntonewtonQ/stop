@@ -10,6 +10,7 @@ import {
   getPerformanceNow,
   trackGameEvent,
 } from "@/lib/analytics/game-events";
+import { ROOM_VERSION_HEADER } from "./room-version";
 import { DEFAULT_AVATAR_ID, isAvatarId } from "./avatars";
 import { DEFAULT_PROFILE_COLOR, isProfileColor } from "./profile-colors";
 import type {
@@ -215,20 +216,28 @@ export async function readRoomReactions(code: string, since: number) {
   return (await response.json()) as { reactions: RoomReaction[]; serverNow: number };
 }
 
-export async function readRoom(code: string) {
+/**
+ * Reads the room. Given the copy already on screen, the server only sends
+ * the room again when it changed, and that same copy is returned otherwise.
+ */
+export async function readRoom(code: string, current?: Room | null) {
   const normalizedCode = normalizeRoomCode(code);
   const session = readPlayerSession(normalizedCode);
+  const known = current?.code === normalizedCode ? current : null;
+  const headers: Record<string, string> = {};
+  if (session) {
+    headers["x-stop-player-id"] = session.id;
+    headers["x-stop-player-token"] = session.token;
+  }
+  if (known) headers[ROOM_VERSION_HEADER] = String(known.updatedAt);
+
   const response = await fetch(`/api/rooms/${normalizedCode}`, {
     cache: "no-store",
-    headers: session
-      ? {
-          "x-stop-player-id": session.id,
-          "x-stop-player-token": session.token,
-        }
-      : undefined,
+    headers,
   });
 
   if (response.status === 404) return null;
+  if (response.status === 204 && known) return known;
 
   const data = (await response.json()) as { room?: Room; error?: string };
   if (!response.ok || !data.room) {
