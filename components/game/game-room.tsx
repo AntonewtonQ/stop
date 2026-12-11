@@ -122,6 +122,8 @@ export function GameRoom({
           code={room.code}
           selfId={session.id}
           players={room.players}
+          // In the lobby the host leads, like a commander.
+          commanderId={room.round?.commanderId ?? room.hostId}
         />
       ) : null}
       {room && session && isMember ? (

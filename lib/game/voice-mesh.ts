@@ -6,7 +6,6 @@ import {
   importVoiceKey,
   signVoiceSignal,
   verifyVoiceSignal,
-  VOICE_MAX_PEERS,
   VOICE_SIGNAL_EVENT,
   voiceChannelTopic,
   type SignedVoiceSignal,
@@ -15,23 +14,29 @@ import {
 } from "./voice-protocol";
 
 /**
- * Browser side of the peer-to-peer voice chat: every player in the call holds
- * one RTCPeerConnection to every other player (a mesh, fine for audio up to
- * six people). Offers, answers and ICE candidates travel as signed messages
- * over the room's Supabase channel; audio goes straight between browsers, or
- * through TURN when a network blocks direct connections.
+ * Browser side of the peer-to-peer voice chat. Every player of the room is in
+ * the call, listening; only those with the microphone on are connected to the
+ * others. Two browsers hold an RTCPeerConnection only while at least one of
+ * them is live (microphone on), so a room of twenty listeners with one
+ * speaker is twenty connections, not a full mesh.
  *
- * Who offers is settled with the "perfect negotiation" pattern: when two
- * peers offer at once, the polite one (the higher player id) gives way.
+ * Offers, answers and ICE candidates travel as signed messages over the
+ * room's Supabase channel; audio goes straight between browsers, or through
+ * TURN when a network blocks direct connections. When two peers offer at once
+ * the "perfect negotiation" pattern settles it: the polite one (the higher
+ * player id) gives way.
  */
 
-export type VoicePeerState = { id: string; muted: boolean; connected: boolean };
+export type VoiceMember = {
+  id: string;
+  muted: boolean;
+  /** A connection to this member is needed but not up yet. */
+  connecting: boolean;
+};
 
 export type VoiceMeshEvents = {
-  onPeersChange: (peers: VoicePeerState[]) => void;
+  onMembersChange: (members: VoiceMember[]) => void;
   onRemoteStream: (playerId: string, stream: MediaStream | null) => void;
-  /** The call already has the maximum number of people. */
-  onFull: () => void;
 };
 
 export type VoiceMeshOptions = {
@@ -39,30 +44,35 @@ export type VoiceMeshOptions = {
   selfId: string;
   key: string;
   iceServers: RTCIceServer[];
-  /** Null when the player only listens (no microphone). */
-  stream: MediaStream | null;
   isMember: (playerId: string) => boolean;
   events: VoiceMeshEvents;
 };
 
 type Target = { id: string; session: string };
 
+type RosterEntry = { session: string; muted: boolean };
+
 type Peer = Target & {
   pc: RTCPeerConnection;
   polite: boolean;
   makingOffer: boolean;
   ignoreOffer: boolean;
-  muted: boolean;
   connected: boolean;
   candidates: RTCIceCandidateInit[];
   flushTimer: ReturnType<typeof setTimeout> | null;
   failTimer: ReturnType<typeof setTimeout> | null;
+  lingerTimer: ReturnType<typeof setTimeout> | null;
 };
 
 /** Candidates are sent in small batches to keep the channel quiet. */
 const CANDIDATE_BATCH_MS = 150;
 /** How long a lost connection gets to recover before it is dropped. */
 const LOST_PEER_GRACE_MS = 15_000;
+/**
+ * A connection nobody needs any more (both sides muted) is kept this long,
+ * so a quick mute and unmute does not reconnect.
+ */
+const IDLE_LINK_LINGER_MS = 30_000;
 /** The goodbye is signed ahead of time: a closing tab cannot wait for it. */
 const BYE_REFRESH_MS = 20_000;
 const SUBSCRIBE_TIMEOUT_MS = 10_000;
@@ -70,8 +80,11 @@ const SUBSCRIBE_TIMEOUT_MS = 10_000;
 /** A call that is still leaving its channel delays the next one. */
 let leavingChannel: Promise<unknown> | null = null;
 
+/** Anything but an explicit `muted: false` counts as muted. */
 const readMuted = (data: unknown) =>
-  Boolean(data && typeof data === "object" && (data as { muted?: unknown }).muted);
+  !data ||
+  typeof data !== "object" ||
+  (data as { muted?: unknown }).muted !== false;
 
 function readDescription(data: unknown): RTCSessionDescriptionInit | null {
   const sdp = data && typeof data === "object" ? (data as { sdp?: unknown }).sdp : null;
@@ -93,20 +106,26 @@ function readCandidates(data: unknown): RTCIceCandidateInit[] {
 
 export class VoiceMesh {
   private readonly session = crypto.randomUUID();
+  /** Everyone else in the call, connected to us or not. */
+  private readonly roster = new Map<string, RosterEntry>();
   private readonly peers = new Map<string, Peer>();
   private channel: RealtimeChannel | null = null;
   private key: CryptoKey | null = null;
   private queue: Promise<void> = Promise.resolve();
   private bye: SignedVoiceSignal | null = null;
   private byeTimer: ReturnType<typeof setInterval> | null = null;
-  private muted: boolean;
+  private stream: MediaStream | null = null;
+  private muted = true;
   private closed = false;
 
-  constructor(private readonly options: VoiceMeshOptions) {
-    this.muted = options.stream === null;
+  constructor(private readonly options: VoiceMeshOptions) {}
+
+  /** Microphone on and not muted. */
+  private get live() {
+    return this.stream !== null && !this.muted;
   }
 
-  /** Joins the call; resolves once this page can hear and be heard. */
+  /** Joins the call as a listener; resolves once the channel is up. */
   async start() {
     this.key = await importVoiceKey(this.options.key);
     if (leavingChannel) await leavingChannel;
@@ -141,8 +160,8 @@ export class VoiceMesh {
       channel.subscribe((state) => {
         if (this.closed) return;
         if (state === "SUBSCRIBED") {
-          // Also after a reconnect: whoever lost us connects again.
-          void this.send("hello", null, { muted: this.muted });
+          // Also after a reconnect: everyone answers with their state.
+          void this.send("hello", null, { muted: !this.live });
           if (!settled) {
             settled = true;
             clearTimeout(timer);
@@ -157,18 +176,37 @@ export class VoiceMesh {
     });
   }
 
-  setMuted(muted: boolean) {
-    if (!this.options.stream) return;
-    this.muted = muted;
-    for (const track of this.options.stream.getAudioTracks()) track.enabled = !muted;
-    void this.send("state", null, { muted });
+  /** Others in the call with the microphone on. */
+  speakerCount() {
+    let count = 0;
+    for (const [id, entry] of this.roster) {
+      if (!entry.muted && this.options.isMember(id)) count += 1;
+    }
+    return count;
   }
 
-  /** Drops peers who are no longer players of the room. */
+  /** Gives the call a microphone, which keeps the current mute state. */
+  setMicrophone(stream: MediaStream) {
+    if (this.closed) return;
+    this.stream = stream;
+    for (const track of stream.getAudioTracks()) track.enabled = !this.muted;
+    for (const peer of this.peers.values()) this.attachMicrophone(peer);
+  }
+
+  setMuted(muted: boolean) {
+    if (!this.stream || this.closed) return;
+    this.muted = muted;
+    for (const track of this.stream.getAudioTracks()) track.enabled = !muted;
+    void this.send("state", null, { muted: !this.live });
+    this.reconcile();
+  }
+
+  /** Drops people who are no longer players of the room. */
   syncMembers() {
-    for (const peer of [...this.peers.values()]) {
-      if (!this.options.isMember(peer.id)) this.closePeer(peer);
+    for (const id of [...this.roster.keys()]) {
+      if (!this.options.isMember(id)) this.forget(id);
     }
+    this.emitMembers();
   }
 
   /**
@@ -192,7 +230,8 @@ export class VoiceMesh {
         .send({ type: "broadcast", event: VOICE_SIGNAL_EVENT, payload: this.bye })
         .catch(() => undefined);
     }
-    for (const peer of [...this.peers.values()]) this.closePeer(peer, false);
+    for (const peer of [...this.peers.values()]) this.closePeer(peer);
+    this.roster.clear();
 
     if (channel && realtime) {
       const removal: Promise<unknown> = realtime
@@ -265,64 +304,53 @@ export class VoiceMesh {
     if (!this.options.isMember(signal.from)) return;
 
     const sender: Target = { id: signal.from, session: signal.session };
-    let peer = this.peers.get(signal.from);
+    const known = this.roster.get(signal.from);
 
-    if (peer && peer.session !== signal.session) {
+    if (known && known.session !== signal.session) {
       // A new page session (reload) replaces the old one; stragglers from an
       // old session are ignored.
-      if (signal.type !== "hello") return;
-      this.closePeer(peer);
-      peer = undefined;
+      if (signal.type !== "hello" && signal.type !== "state") return;
+      this.forget(signal.from);
     }
 
     switch (signal.type) {
       case "hello": {
-        if (peer) return;
-        if (this.peers.size >= VOICE_MAX_PEERS) {
-          await this.send("full", sender, null);
-          return;
-        }
-        // Adding our track fires negotiationneeded, which sends the offer.
-        this.createPeer(sender, readMuted(signal.data), true);
-        return;
-      }
-
-      case "full": {
-        if (this.peers.size === 0) this.options.events.onFull();
-        return;
-      }
-
-      case "bye": {
-        if (peer) this.closePeer(peer);
+        this.remember(sender, readMuted(signal.data));
+        // Tell the newcomer we are here; it has no other way to know.
+        await this.send("state", sender, { muted: !this.live });
+        this.reconcile();
         return;
       }
 
       case "state": {
-        if (!peer) return;
-        peer.muted = readMuted(signal.data);
-        this.emitPeers();
+        this.remember(sender, readMuted(signal.data));
+        this.reconcile();
+        return;
+      }
+
+      case "bye": {
+        this.forget(signal.from);
+        this.emitMembers();
         return;
       }
 
       case "description": {
         const description = readDescription(signal.data);
         if (!description) return;
+        this.remember(sender, readMuted(signal.data));
 
+        let peer = this.peers.get(signal.from);
         if (!peer) {
           if (description.type !== "offer") return;
-          if (this.peers.size >= VOICE_MAX_PEERS) {
-            await this.send("full", sender, null);
-            return;
-          }
-          peer = this.createPeer(sender, readMuted(signal.data), false);
+          peer = this.createPeer(sender, false);
         }
-        peer.muted = readMuted(signal.data);
         await this.acceptDescription(peer, description);
-        this.emitPeers();
+        this.reconcile();
         return;
       }
 
       case "candidates": {
+        const peer = this.peers.get(signal.from);
         if (!peer) return;
         for (const candidate of readCandidates(signal.data)) {
           try {
@@ -336,7 +364,85 @@ export class VoiceMesh {
     }
   }
 
-  private createPeer(target: Target, muted: boolean, initiator: boolean) {
+  private remember(target: Target, muted: boolean) {
+    this.roster.set(target.id, { session: target.session, muted });
+  }
+
+  private forget(id: string) {
+    this.roster.delete(id);
+    const peer = this.peers.get(id);
+    if (peer) this.closePeer(peer);
+  }
+
+  private linkNeeded(id: string) {
+    const entry = this.roster.get(id);
+    return entry !== undefined && (this.live || !entry.muted);
+  }
+
+  /**
+   * Opens the connections someone live needs and lets the others go. The
+   * live side offers; when both are live, the lower player id does.
+   */
+  private reconcile() {
+    if (this.closed) return;
+
+    for (const [id, entry] of this.roster) {
+      const peer = this.peers.get(id);
+
+      if (this.linkNeeded(id)) {
+        if (peer?.lingerTimer) {
+          clearTimeout(peer.lingerTimer);
+          peer.lingerTimer = null;
+        }
+        if (!peer && this.live && (entry.muted || this.options.selfId < id)) {
+          this.createPeer({ id, session: entry.session }, true);
+        }
+      } else if (peer && !peer.lingerTimer) {
+        peer.lingerTimer = setTimeout(() => {
+          peer.lingerTimer = null;
+          if (this.peers.get(id) === peer && !this.linkNeeded(id)) {
+            this.closePeer(peer);
+            this.emitMembers();
+          }
+        }, IDLE_LINK_LINGER_MS);
+      }
+    }
+
+    this.emitMembers();
+  }
+
+  /** Sends our microphone on a connection that does not carry it yet. */
+  private attachMicrophone(peer: Peer) {
+    const stream = this.stream;
+    const track = stream?.getAudioTracks()[0];
+    if (!stream || !track) return;
+    if (peer.pc.getSenders().some((sender) => sender.track === track)) return;
+    // Reuses the audio line the other side offered; fires negotiationneeded.
+    peer.pc.addTrack(track, stream);
+  }
+
+  /**
+   * Puts our microphone on the audio line of an offer we are answering, so
+   * the answer already carries it and no second negotiation is needed.
+   */
+  private async answerWithMicrophone(peer: Peer) {
+    const track = this.stream?.getAudioTracks()[0];
+    if (!track) return;
+    const { pc } = peer;
+    if (pc.getSenders().some((sender) => sender.track === track)) return;
+
+    const line = pc
+      .getTransceivers()
+      .find(
+        (transceiver) =>
+          transceiver.receiver.track.kind === "audio" && !transceiver.sender.track,
+      );
+    if (!line) return;
+    line.direction = "sendrecv";
+    await line.sender.replaceTrack(track);
+  }
+
+  private createPeer(target: Target, initiator: boolean) {
     const pc = new RTCPeerConnection({ iceServers: this.options.iceServers });
     const peer: Peer = {
       ...target,
@@ -344,22 +450,13 @@ export class VoiceMesh {
       polite: this.options.selfId > target.id,
       makingOffer: false,
       ignoreOffer: false,
-      muted,
       connected: false,
       candidates: [],
       flushTimer: null,
       failTimer: null,
+      lingerTimer: null,
     };
     this.peers.set(target.id, peer);
-
-    const stream = this.options.stream;
-    const track = stream?.getAudioTracks()[0];
-    if (stream && track) {
-      pc.addTrack(track, stream);
-    } else if (initiator) {
-      // Listening only: still offer a line to receive the other's audio.
-      pc.addTransceiver("audio", { direction: "recvonly" });
-    }
 
     pc.onnegotiationneeded = async () => {
       try {
@@ -372,6 +469,14 @@ export class VoiceMesh {
         peer.makingOffer = false;
       }
     };
+
+    // The answering side adds its microphone to the answer instead.
+    if (initiator && this.stream) {
+      this.attachMicrophone(peer);
+    } else if (initiator) {
+      // Listening only: still offer a line to receive the other's audio.
+      pc.addTransceiver("audio", { direction: "recvonly" });
+    }
 
     pc.onicecandidate = ({ candidate }) => {
       if (!candidate) return;
@@ -407,15 +512,16 @@ export class VoiceMesh {
         peer.failTimer ??= setTimeout(() => {
           peer.failTimer = null;
           if (this.peers.get(peer.id) !== peer || peer.connected) return;
-          this.closePeer(peer);
-          // Whoever is still around answers the hello with a fresh offer.
-          void this.send("hello", null, { muted: this.muted });
+          const wanted = this.linkNeeded(peer.id);
+          this.forget(peer.id);
+          this.emitMembers();
+          // Whoever is still around answers the hello and links up again.
+          if (wanted) void this.send("hello", null, { muted: !this.live });
         }, LOST_PEER_GRACE_MS);
       }
-      this.emitPeers();
+      this.emitMembers();
     };
 
-    this.emitPeers();
     return peer;
   }
 
@@ -434,6 +540,7 @@ export class VoiceMesh {
     // A polite peer's own pending offer is rolled back implicitly.
     await pc.setRemoteDescription(description);
     if (description.type === "offer") {
+      await this.answerWithMicrophone(peer);
       await pc.setLocalDescription();
       await this.sendDescription(peer);
     }
@@ -444,13 +551,14 @@ export class VoiceMesh {
     if (!description) return;
     await this.send("description", peer, {
       sdp: { type: description.type, sdp: description.sdp },
-      muted: this.muted,
+      muted: !this.live,
     });
   }
 
-  private closePeer(peer: Peer, notify = true) {
+  private closePeer(peer: Peer) {
     if (peer.flushTimer) clearTimeout(peer.flushTimer);
     if (peer.failTimer) clearTimeout(peer.failTimer);
+    if (peer.lingerTimer) clearTimeout(peer.lingerTimer);
     peer.pc.onnegotiationneeded = null;
     peer.pc.onicecandidate = null;
     peer.pc.ontrack = null;
@@ -459,16 +567,15 @@ export class VoiceMesh {
 
     if (this.peers.get(peer.id) === peer) this.peers.delete(peer.id);
     this.options.events.onRemoteStream(peer.id, null);
-    if (notify) this.emitPeers();
   }
 
-  private emitPeers() {
+  private emitMembers() {
     if (this.closed) return;
-    this.options.events.onPeersChange(
-      [...this.peers.values()].map(({ id, muted, connected }) => ({
+    this.options.events.onMembersChange(
+      [...this.roster.entries()].map(([id, entry]) => ({
         id,
-        muted,
-        connected,
+        muted: entry.muted,
+        connecting: this.linkNeeded(id) && !this.peers.get(id)?.connected,
       })),
     );
   }

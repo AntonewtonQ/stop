@@ -109,10 +109,17 @@ expandido em `lib/game/word-validation.ts`.
 
 ## Chat de voz
 
-As salas têm chat de voz opcional (botão «Entrar na voz»), ponto a ponto: o
-áudio vai directamente entre os navegadores dos jogadores (WebRTC), sem servidor
-de voz, até 6 pessoas por chamada. O áudio não passa pela nossa API nem é
-gravado.
+As salas têm chat de voz ponto a ponto: o áudio vai directamente entre os
+navegadores dos jogadores (WebRTC), sem servidor de voz. O áudio não passa pela
+nossa API nem é gravado.
+
+- Ao entrar na sala, cada jogador fica na chamada a ouvir, com o microfone
+  desligado. «Sair da voz» desliga-a e a escolha fica guardada no navegador.
+- O microfone só liga com um toque. O comandante da ronda (o anfitrião, no
+  lobby) vê o botão «Falar com a sala»; os outros têm o botão do microfone.
+  No máximo 5 microfones ligados ao mesmo tempo.
+- Só há ligação entre dois navegadores quando pelo menos um deles fala: quem
+  ouve não se liga a quem também só ouve. Assim uma sala de 20 aguenta-se.
 
 - Os navegadores combinam a ligação pelo canal da sala no Supabase Realtime
   (`voice:<código>`). Cada mensagem é assinada com uma chave que só
