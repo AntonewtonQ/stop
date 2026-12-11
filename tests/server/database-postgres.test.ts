@@ -70,6 +70,12 @@ describe("configuração PostgreSQL", () => {
       ),
     ).toBe(true);
     expect(isTransientPostgresError({ code: "ECONNRESET" })).toBe(true);
+    expect(
+      isTransientPostgresError({
+        code: "XX000",
+        message: "(EMAXCONN) max client connections reached, limit: 200",
+      }),
+    ).toBe(true);
     expect(isTransientPostgresError({ code: "23505" })).toBe(false);
   });
 
